@@ -31,6 +31,8 @@
   <input id="lat" placeholder="Latitude" style="width:100px">
   <input id="lon" placeholder="Longitude" style="width:100px">
   <button onclick="loadFromInputs()">Go</button>
+  <button onclick="setView('daily')">Daily</button>
+  <button onclick="setView('hourly')">3-Hourly</button>
   <button class="green" onclick="downloadExcel()">Download Excel</button>
  </div>
  <div id="status">Loading...</div>
@@ -46,6 +48,7 @@
 // ===== Simple settings (edit here) =====
 var DEFAULT_LAT = 23.8103, DEFAULT_LON = 90.4125, DEFAULT_NAME = "Dhaka";
 // =======================================
+var view = 'hourly', hrows = [];
 var map = null, marker = null, chart = null, rows = [], current = {name:"", lat:0, lon:0};
 window.onerror = function(m){ setStatus("Error: "+m); };
 if(typeof L !== 'undefined'){
@@ -82,7 +85,7 @@ async function load(lat, lon, name){
   if(map){ if(marker) map.removeLayer(marker); marker = L.marker([lat,lon]).addTo(map); }
   setStatus("ECMWF data load hocche...");
   var url = "https://api.open-meteo.com/v1/ecmwf?latitude="+lat+"&longitude="+lon+
-    "&daily=temperature_2m_max,temperature_2m_min,precipitation_sum,wind_speed_10m_max"+
+    "&hourly=temperature_2m,precipitation,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min,precipitation_sum,wind_speed_10m_max"+
     "&forecast_days=14&timezone=auto";
   try{
     var r = await fetch(url); var d = await r.json();
@@ -97,6 +100,17 @@ async function load(lat, lon, name){
         "Max Wind (km/h)": x.wind_speed_10m_max[i]
       });
     }
+    hrows = [];
+    if(d.hourly){
+      var h = d.hourly;
+      for(var j=0;j<h.time.length;j++){
+        var hh = parseInt(h.time[j].slice(11,13),10);
+        if(hh%3!==0) continue;
+        var rain = 0;
+        for(var k=Math.max(0,j-2);k<=j;k++){ rain += (h.precipitation[k]||0); }
+        hrows.push({"Date":h.time[j].slice(0,10),"Time":h.time[j].slice(11,16),"Temp (°C)":h.temperature_2m[j],"Rainfall 3h (mm)":+rain.toFixed(1),"Wind (km/h)":h.wind_speed_10m[j]});
+      }
+    }
     current = {name:name, lat:lat, lon:lon};
     if(marker) marker.bindPopup((name||"Selected point")+"<br>"+lat+", "+lon).openPopup();
     setStatus("Model: ECMWF IFS | Point: "+(name?name+" ":"")+"("+lat+", "+lon+")");
@@ -104,33 +118,49 @@ async function load(lat, lon, name){
   }catch(e){ setStatus("Error: "+e.message); }
 }
 
+function setView(v){ view = v; if(rows.length) draw(); }
+
 function draw(){
+  var hourly = (view === 'hourly' && hrows.length > 0);
+  var data = hourly ? hrows : rows;
+  var labels = data.map(function(r){ return hourly ? r["Date"].slice(5)+" "+r["Time"] : r["Date"]; });
+  var ds;
+  if(hourly){
+    ds = [
+      {type:'bar',label:'Rainfall 3h (mm)',data:data.map(function(r){return r["Rainfall 3h (mm)"];}),backgroundColor:'#7fb3e6',yAxisID:'y2'},
+      {type:'line',label:'Temp (°C)',data:data.map(function(r){return r["Temp (°C)"];}),borderColor:'#d9534f',backgroundColor:'#d9534f',pointRadius:1,yAxisID:'y'},
+      {type:'line',label:'Wind (km/h)',data:data.map(function(r){return r["Wind (km/h)"];}),borderColor:'#27ae60',backgroundColor:'#27ae60',borderDash:[5,4],pointRadius:1,yAxisID:'y2'}
+    ];
+  }else{
+    ds = [
+      {type:'bar',label:'Rainfall (mm)',data:data.map(function(r){return r["Rainfall (mm)"];}),backgroundColor:'#7fb3e6',yAxisID:'y2'},
+      {type:'line',label:'Max Temp (°C)',data:data.map(function(r){return r["Max Temp (°C)"];}),borderColor:'#d9534f',backgroundColor:'#d9534f',yAxisID:'y'},
+      {type:'line',label:'Min Temp (°C)',data:data.map(function(r){return r["Min Temp (°C)"];}),borderColor:'#2e86c1',backgroundColor:'#2e86c1',yAxisID:'y'},
+      {type:'line',label:'Max Wind (km/h)',data:data.map(function(r){return r["Max Wind (km/h)"];}),borderColor:'#27ae60',backgroundColor:'#27ae60',borderDash:[5,4],yAxisID:'y2'}
+    ];
+  }
   if(typeof Chart === 'undefined'){ setStatus("Graph library load hoyni - browser-e khulun"); }
-  var labels = rows.map(function(r){return r["Date"];});
-  if(chart) chart.destroy();
-  if(typeof Chart !== 'undefined') chart = new Chart(document.getElementById('chart'),{
-    data:{labels:labels,datasets:[
-      {type:'bar',label:'Rainfall (mm)',data:rows.map(function(r){return r["Rainfall (mm)"];}),backgroundColor:'#7fb3e6',yAxisID:'y2'},
-      {type:'line',label:'Max Temp (°C)',data:rows.map(function(r){return r["Max Temp (°C)"];}),borderColor:'#d9534f',backgroundColor:'#d9534f',yAxisID:'y'},
-      {type:'line',label:'Min Temp (°C)',data:rows.map(function(r){return r["Min Temp (°C)"];}),borderColor:'#2e86c1',backgroundColor:'#2e86c1',yAxisID:'y'},
-      {type:'line',label:'Max Wind (km/h)',data:rows.map(function(r){return r["Max Wind (km/h)"];}),borderColor:'#27ae60',backgroundColor:'#27ae60',borderDash:[5,4],yAxisID:'y2'}
-    ]},
-    options:{responsive:true,maintainAspectRatio:false,
-      scales:{y:{title:{display:true,text:'Temperature (°C)'}},
-              y2:{position:'right',grid:{drawOnChartArea:false},title:{display:true,text:'Rain (mm) / Wind (km/h)'}}}}
-  });
-  var keys = Object.keys(rows[0]);
+  else{
+    if(chart) chart.destroy();
+    chart = new Chart(document.getElementById('chart'),{
+      data:{labels:labels,datasets:ds},
+      options:{responsive:true,maintainAspectRatio:false,
+        scales:{y:{title:{display:true,text:'Temperature (°C)'}},
+                y2:{position:'right',grid:{drawOnChartArea:false},title:{display:true,text:'Rain (mm) / Wind (km/h)'}}}}
+    });
+  }
+  var keys = Object.keys(data[0]);
   var h = "<tr>"+keys.map(function(k){return "<th>"+k+"</th>";}).join("")+"</tr>";
-  rows.forEach(function(r){ h += "<tr>"+keys.map(function(k){return "<td>"+r[k]+"</td>";}).join("")+"</tr>"; });
+  data.forEach(function(r){ h += "<tr>"+keys.map(function(k){return "<td>"+r[k]+"</td>";}).join("")+"</tr>"; });
   document.getElementById('tbl').innerHTML = h;
 }
 
 function downloadExcel(){
-  if(typeof XLSX === 'undefined'){ setStatus("Excel library load hoyni"); return; }
   if(!rows.length){ setStatus("Age ekta location select korun"); return; }
-  var ws = XLSX.utils.json_to_sheet(rows);
+  if(typeof XLSX === 'undefined'){ setStatus("Excel library load hoyni"); return; }
   var wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, "ECMWF 14day");
+  if(hrows.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(hrows), "3-Hourly");
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), "Daily");
   XLSX.writeFile(wb, "ECMWF_forecast_"+current.lat+"_"+current.lon+".xlsx");
 }
 
