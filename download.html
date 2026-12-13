@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Download Forecast Data</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+ body{font-family:system-ui,Arial,sans-serif;margin:0;background:#f4f6f8;color:#1b2430}
+ header{background:#0b5394;color:#fff;padding:12px 16px} header h1{margin:0 0 4px;font-size:18px} header a{color:#fff}
+ .wrap{max-width:900px;margin:auto;padding:12px 12px 90px}
+ .card{background:#fff;border-radius:8px;padding:12px;margin-bottom:10px;box-shadow:0 1px 3px #0002}
+ .bar{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+ input[type=text],input[type=number],select{padding:8px;border:1px solid #bbb;border-radius:6px;font-size:14px}
+ button{padding:8px 14px;border:0;border-radius:6px;background:#0b5394;color:#fff;font-size:14px;cursor:pointer}
+ button.light{background:#e3ebf3;color:#0b5394;padding:5px 10px;font-size:13px}
+ #map{height:240px;border-radius:8px}
+ label{display:inline-block;margin:3px 12px 3px 0;font-size:14px}
+ .grp{border-top:1px solid #eee;padding-top:6px;margin-top:6px}
+ .foot{position:fixed;left:0;right:0;bottom:0;background:#fff;padding:10px 14px;box-shadow:0 -2px 6px #0003;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+ .foot button{background:#1e8449;font-size:16px;padding:10px 20px}
+ #status{font-size:13px;color:#555;flex:1;min-width:150px}
+</style>
+</head>
+<body>
+<header><h1>Download Forecast Data (Excel)</h1><a href="index.html">&larr; Map viewer (Home)</a></header>
+<div class="wrap">
+ <div class="card"><b>1. Location</b>
+  <div class="bar">
+   <input type="text" id="q" placeholder="Place name (e.g. Sylhet)" style="flex:1;min-width:150px">
+   <button onclick="searchPlace()">Search</button>
+   <input type="text" id="lat" placeholder="Latitude" style="width:100px">
+   <input type="text" id="lon" placeholder="Longitude" style="width:100px">
+  </div>
+  <div id="map"></div>
+ </div>
+ <div class="card"><b>2. Models</b>
+  <button class="light" onclick="setAll('#mchecks',true)">All</button> <button class="light" onclick="setAll('#mchecks',false)">None</button>
+  <div id="mchecks"></div>
+ </div>
+ <div class="card"><b>3. Time</b>
+  <div class="bar">
+   <select id="res"><option value="1h">Hourly (every 1 hour)</option><option value="3h" selected>3-Hourly</option><option value="daily">Daily</option></select>
+   <select id="days"></select>
+  </div>
+  <div style="font-size:12px;color:#666">Daily te Temp: max/min/mean, Rain: sum, Wind: max/mean dewa hoy.</div>
+ </div>
+ <div class="card"><b>4. Parameters</b>
+  <button class="light" onclick="setAll('#pchecks',true)">Select all</button> <button class="light" onclick="setAll('#pchecks',false)">Clear</button> <button class="light" onclick="setBasic()">Basic</button>
+  <div id="pchecks"></div>
+ </div>
+</div>
+<div class="foot"><button onclick="doDownload()">Download Excel</button><span id="status"></span></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script>
+var MODELS=[["ecmwf_ifs025","ECMWF IFS (15d)","ECMWF"],["gfs_seamless","NOAA GFS (16d)","GFS"],["icon_seamless","DWD ICON (7d)","ICON"],["gem_seamless","Canada GEM (10d)","GEM"],["jma_seamless","JMA Japan (11d)","JMA"],["meteofrance_seamless","Meteo-France (4d)","MeteoFrance"],["ukmo_seamless","UK Met Office (7d)","UKMO"],["cma_grapes_global","CMA China (10d)","CMA"],["bom_access_global","BoM Australia (10d)","BoM"]];
+var COLORS=["#d9534f","#2e86c1","#27ae60","#f39c12","#8e44ad","#16a085","#7f8c8d","#c0392b","#2c3e50"];
+var PARAMS=[
+["temperature_2m","Temperature 2m","°C","temp","Temperature"],["apparent_temperature","Feels-like temp","°C","temp","Temperature"],["dew_point_2m","Dew point","°C","mean","Temperature"],["soil_temperature_0cm","Soil temp 0cm","°C","mean","Temperature"],
+["relative_humidity_2m","Relative humidity","%","mean","Humidity & Pressure"],["pressure_msl","Pressure (sea level)","hPa","mean","Humidity & Pressure"],["surface_pressure","Surface pressure","hPa","mean","Humidity & Pressure"],["vapour_pressure_deficit","Vapour pressure deficit","kPa","mean","Humidity & Pressure"],
+["precipitation","Precipitation (total)","mm","sum","Rain & Snow"],["rain","Rain","mm","sum","Rain & Snow"],["showers","Showers","mm","sum","Rain & Snow"],["snowfall","Snowfall","cm","sum","Rain & Snow"],
+["wind_speed_10m","Wind speed 10m","km/h","wind","Wind"],["wind_direction_10m","Wind direction 10m","°","dir","Wind"],["wind_gusts_10m","Wind gusts","km/h","wind","Wind"],["wind_speed_80m","Wind speed 80m","km/h","wind","Wind"],
+["cloud_cover","Cloud cover","%","mean","Cloud & Visibility"],["cloud_cover_low","Cloud cover low","%","mean","Cloud & Visibility"],["cloud_cover_mid","Cloud cover mid","%","mean","Cloud & Visibility"],["cloud_cover_high","Cloud cover high","%","mean","Cloud & Visibility"],["visibility","Visibility","m","mean","Cloud & Visibility"],
+["shortwave_radiation","Solar radiation","W/m²","mean","Radiation & Sun"],["direct_radiation","Direct radiation","W/m²","mean","Radiation & Sun"],["diffuse_radiation","Diffuse radiation","W/m²","mean","Radiation & Sun"],["direct_normal_irradiance","Direct normal irradiance","W/m²","mean","Radiation & Sun"],["sunshine_duration","Sunshine duration","s","sum","Radiation & Sun"],
+["cape","CAPE","J/kg","max","Other"],["freezing_level_height","Freezing level height","m","mean","Other"],["et0_fao_evapotranspiration","Evapotranspiration (ET0)","mm","sum","Other"],["soil_moisture_0_to_1cm","Soil moisture 0-1cm","m³/m³","mean","Other"]
+].map(function(x){ return {k:x[0],label:x[1],u:x[2],a:x[3],g:x[4]}; });
+function midx(id){ for(var i=0;i<MODELS.length;i++){ if(MODELS[i][0]===id) return i; } return 0; }
+function mname(id){ return MODELS[midx(id)][1]; }
+function pidx(k){ for(var i=0;i<PARAMS.length;i++){ if(PARAMS[i].k===k) return i; } return 0; }
+function pick(H,n,id){ return H[n+"_"+id]||H[n]; }
+function aggList(a){ return a==='temp'?['max','min','mean']:a==='wind'?['max','mean']:a==='sum'?['sum']:a==='max'?['max']:['mean']; }
+function r2(x){ return x==null?null:Math.round(x*100)/100; }
+function aggv(vs,a){
+  vs=vs.filter(function(x){return x!=null;}); if(!vs.length) return null;
+  var s=vs.reduce(function(x,y){return x+y;},0);
+  return r2(a==='max'?Math.max.apply(null,vs):a==='min'?Math.min.apply(null,vs):a==='sum'?s:s/vs.length);
+}
+function dirMean(vs){
+  vs=vs.filter(function(x){return x!=null;}); if(!vs.length) return null;
+  var sx=0, sy=0; vs.forEach(function(d){ sx+=Math.sin(d*Math.PI/180); sy+=Math.cos(d*Math.PI/180); });
+  return Math.round((Math.atan2(sx,sy)*180/Math.PI+360)%360);
+}
+function gv(m,k,j){ var a=m.d[k]; return a?a[j]:null; }
+function series(m,p,res,a){
+  var L=[], V=[], j;
+  if(res==='daily'){
+    var days={}, ord=[];
+    for(j=0;j<m.time.length;j++){ var d=m.time[j].slice(0,10); if(!days[d]){ days[d]=[]; ord.push(d); } days[d].push(j); }
+    ord.forEach(function(d){
+      var vs=days[d].map(function(i){ return gv(m,p.k,i); });
+      L.push(d); V.push(p.a==='dir'?dirMean(vs):aggv(vs,a));
+    });
+  }else{
+    var step=(res==='3h')?3:1;
+    for(j=0;j<m.time.length;j++){
+      if(step===3&&parseInt(m.time[j].slice(11,13),10)%3) continue;
+      var v;
+      if(p.a==='sum'&&step===3){ var vs2=[]; for(var q=Math.max(0,j-2);q<=j;q++) vs2.push(gv(m,p.k,q)); v=aggv(vs2,'sum'); }
+      else v=r2(gv(m,p.k,j));
+      L.push(m.time[j]); V.push(v);
+    }
+  }
+  return {L:L,V:V};
+}
+async function fetchModel(lat,lon,id,keys,days){
+  var url="https://api.open-meteo.com/v1/forecast?latitude="+lat+"&longitude="+lon+"&models="+id+"&hourly="+keys.join(",")+"&forecast_days="+days+"&timezone=auto";
+  var r=await fetch(url), d=await r.json();
+  if(!d.hourly) throw new Error(d.reason||"no data");
+  var o={time:d.hourly.time,d:{}}; keys.forEach(function(k){ o.d[k]=pick(d.hourly,k,id); });
+  return o;
+}
+var BASIC=["temperature_2m","relative_humidity_2m","precipitation","wind_speed_10m","pressure_msl"];
+var map=null, marker=null;
+function setStatus(t){ document.getElementById('status').textContent=t; }
+function setAll(sel,on){ document.querySelectorAll(sel+" input").forEach(function(e){ e.checked=on; }); }
+function setBasic(){ document.querySelectorAll('#pchecks input').forEach(function(e){ e.checked=BASIC.indexOf(e.value)>=0; }); }
+function setGroup(g,on){ document.querySelectorAll("#pchecks input[data-g='"+g+"']").forEach(function(e){ e.checked=on; }); }
+function checked(sel){ return Array.prototype.slice.call(document.querySelectorAll(sel+" input:checked")).map(function(e){return e.value;}); }
+document.getElementById('mchecks').innerHTML=MODELS.map(function(m,i){
+  return "<label><input type='checkbox' value='"+m[0]+"'"+(i===0?" checked":"")+"> "+m[1]+"</label>";
+}).join("");
+var groups=[]; PARAMS.forEach(function(p){ if(groups.indexOf(p.g)<0) groups.push(p.g); });
+document.getElementById('pchecks').innerHTML=groups.map(function(g){
+  return "<div class='grp'><b>"+g+"</b> <button class='light' onclick=\"setGroup('"+g.replace(/'/g,"")+"',true)\">all</button> <button class='light' onclick=\"setGroup('"+g.replace(/'/g,"")+"',false)\">none</button><div>"+
+    PARAMS.filter(function(p){return p.g===g;}).map(function(p){
+      return "<label><input type='checkbox' data-g='"+g+"' value='"+p.k+"'"+(BASIC.indexOf(p.k)>=0?" checked":"")+"> "+p.label+" ("+p.u+")</label>";
+    }).join("")+"</div></div>";
+}).join("");
+var dsel=document.getElementById('days'); for(var d=1;d<=16;d++){ dsel.innerHTML+="<option value='"+d+"'"+(d===7?" selected":"")+">"+d+" day"+(d>1?"s":"")+"</option>"; }
+document.getElementById('lat').value="23.8103"; document.getElementById('lon').value="90.4125";
+if(typeof L!=='undefined'){
+  map=L.map('map').setView([23.8103,90.4125],7);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap'}).addTo(map);
+  marker=L.marker([23.8103,90.4125]).addTo(map);
+  map.on('click',function(e){ pickPoint(e.latlng.lat,e.latlng.lng); });
+}
+function pickPoint(la,lo){
+  document.getElementById('lat').value=la.toFixed(4); document.getElementById('lon').value=lo.toFixed(4);
+  if(map){ if(marker) map.removeLayer(marker); marker=L.marker([la,lo]).addTo(map); }
+}
+async function searchPlace(){
+  var q=document.getElementById('q').value.trim(); if(!q) return;
+  try{
+    var r=await fetch("https://geocoding-api.open-meteo.com/v1/search?count=1&name="+encodeURIComponent(q)); var d=await r.json();
+    if(!d.results){ setStatus("Place pawa jayni"); return; }
+    var p=d.results[0]; pickPoint(p.latitude,p.longitude); if(map) map.setView([p.latitude,p.longitude],9); setStatus(p.name+" select hoyeche");
+  }catch(e){ setStatus("Error: "+e.message); }
+}
+function colName(p,a){ return p.label+" ("+p.u+")"+(a?" "+a:""); }
+function build(m,keys,res){
+  var S=[];
+  keys.forEach(function(k){
+    var p=PARAMS[pidx(k)];
+    if(res==='daily') aggList(p.a).forEach(function(a){ S.push({n:colName(p,a),s:series(m,p,res,a)}); });
+    else S.push({n:colName(p,""),s:series(m,p,res)});
+  });
+  var L=S[0].s.L, total=S.length;
+  S=S.filter(function(x){ return x.s.V.some(function(v){return v!=null;}); });
+  var rows=L.map(function(l,i){
+    var row={"Date":l.slice(0,10)}; if(res!=='daily') row["Time"]=l.slice(11,16);
+    S.forEach(function(x){ row[x.n]=x.s.V[i]==null?"":x.s.V[i]; });
+    return row;
+  });
+  return {rows:rows,dropped:total-S.length};
+}
+async function doDownload(){
+  var ids=checked('#mchecks'), keys=checked('#pchecks');
+  var lat=parseFloat(document.getElementById('lat').value), lon=parseFloat(document.getElementById('lon').value);
+  var res=document.getElementById('res').value, days=document.getElementById('days').value;
+  if(isNaN(lat)||isNaN(lon)){ setStatus("Location din (map-e click ba Lat/Lon)"); return; }
+  if(!ids.length){ setStatus("Kom pokkhe 1ta model tick korun"); return; }
+  if(!keys.length){ setStatus("Kom pokkhe 1ta parameter tick korun"); return; }
+  if(typeof XLSX==='undefined'){ setStatus("Excel library load hoyni - browser-e khulun"); return; }
+  setStatus("Data load hocche...");
+  var out=await Promise.all(ids.map(function(id){ return fetchModel(lat,lon,id,keys,days).catch(function(e){ return {err:e.message}; }); }));
+  var wb=XLSX.utils.book_new(), bad=[], dropped=0, n=0;
+  out.forEach(function(m,i){
+    if(m.err){ bad.push(MODELS[midx(ids[i])][2]); return; }
+    var b=build(m,keys,res); dropped+=b.dropped; n++;
+    XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(b.rows),MODELS[midx(ids[i])][2]);
+  });
+  if(!n){ setStatus("Kono model-er data pawa jayni"); return; }
+  XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet([{"Latitude":lat,"Longitude":lon,"Resolution":res,"Days":days,"Time zone":"Local (auto)","Source":"Open-Meteo forecast API"}]),"Info");
+  XLSX.writeFile(wb,"Forecast_"+lat+"_"+lon+"_"+res+".xlsx");
+  setStatus("Download hoyeche."+(bad.length?" Data pawa jayni: "+bad.join(", ")+".":"")+(dropped?" "+dropped+"ta khali column bad dewa hoyeche (model-e nei).":""));
+}
+</script>
+</body>
+</html>
