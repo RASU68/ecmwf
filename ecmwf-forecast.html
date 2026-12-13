@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ECMWF 14-Day Forecast</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+ body{font-family:system-ui,Arial,sans-serif;margin:0;background:#f4f6f8;color:#1b2430}
+ header{background:#0b5394;color:#fff;padding:12px 16px}
+ header h1{margin:0;font-size:18px} header small{opacity:.85}
+ .wrap{max-width:1100px;margin:auto;padding:12px}
+ .bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+ .bar input{padding:8px;border:1px solid #bbb;border-radius:6px;font-size:14px}
+ .bar button{padding:8px 14px;border:0;border-radius:6px;background:#0b5394;color:#fff;font-size:14px;cursor:pointer}
+ .bar button.green{background:#1e8449}
+ #map{height:340px;border-radius:8px;margin-bottom:10px}
+ .card{background:#fff;border-radius:8px;padding:12px;margin-bottom:10px;box-shadow:0 1px 3px #0002}
+ .chartbox{position:relative;height:320px}
+ table{border-collapse:collapse;width:100%;font-size:13px}
+ th,td{border-bottom:1px solid #e3e3e3;padding:6px;text-align:center} th{background:#eef3f8}
+ .scroll{overflow-x:auto} #status{font-size:13px;margin:4px 0;color:#555}
+</style>
+</head>
+<body>
+<header><h1>ECMWF 14-Day Forecast</h1><small>Map-e click korun ba location search korun</small></header>
+<div class="wrap">
+ <div class="bar">
+  <input id="q" placeholder="Place name (e.g. Sylhet)" style="flex:1;min-width:160px">
+  <button onclick="searchPlace()">Search</button>
+  <input id="lat" placeholder="Latitude" style="width:100px">
+  <input id="lon" placeholder="Longitude" style="width:100px">
+  <button onclick="loadFromInputs()">Go</button>
+  <button class="green" onclick="downloadExcel()">Download Excel</button>
+ </div>
+ <div id="status">Loading...</div>
+ <div id="map"></div>
+ <div class="card"><div class="chartbox"><canvas id="chart"></canvas></div></div>
+ <div class="card scroll"><table id="tbl"></table></div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script>
+// ===== Simple settings (edit here) =====
+var DEFAULT_LAT = 23.8103, DEFAULT_LON = 90.4125, DEFAULT_NAME = "Dhaka";
+// =======================================
+var map = null, marker = null, chart = null, rows = [], current = {name:"", lat:0, lon:0};
+window.onerror = function(m){ setStatus("Error: "+m); };
+if(typeof L !== 'undefined'){
+  map = L.map('map').setView([DEFAULT_LAT, DEFAULT_LON], 7);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap'}).addTo(map);
+  map.on('click', function(e){ load(e.latlng.lat, e.latlng.lng, ""); });
+}else{
+  document.getElementById('map').innerHTML = "<p style='padding:20px'>Map load hoyni. Internet check korun ba file-ta Chrome/Safari browser-e khulun (Claude app-er vitore noy).</p>";
+}
+
+function setStatus(t){ document.getElementById('status').textContent = t; }
+
+async function searchPlace(){
+  var q = document.getElementById('q').value.trim(); if(!q) return;
+  setStatus("Searching...");
+  try{
+    var r = await fetch("https://geocoding-api.open-meteo.com/v1/search?count=1&name="+encodeURIComponent(q));
+    var d = await r.json();
+    if(!d.results){ setStatus("Place pawa jayni"); return; }
+    var p = d.results[0];
+    if(map) map.setView([p.latitude,p.longitude],9);
+    load(p.latitude,p.longitude,p.name);
+  }catch(e){ setStatus("Error: "+e.message); }
+}
+function loadFromInputs(){
+  var la=parseFloat(document.getElementById('lat').value), lo=parseFloat(document.getElementById('lon').value);
+  if(isNaN(la)||isNaN(lo)){ setStatus("Lat/Lon thik moto din"); return; }
+  if(map) map.setView([la,lo],9); load(la,lo,"");
+}
+
+async function load(lat, lon, name){
+  lat = +lat.toFixed(4); lon = +lon.toFixed(4);
+  document.getElementById('lat').value = lat; document.getElementById('lon').value = lon;
+  if(map){ if(marker) map.removeLayer(marker); marker = L.marker([lat,lon]).addTo(map); }
+  setStatus("ECMWF data load hocche...");
+  var url = "https://api.open-meteo.com/v1/ecmwf?latitude="+lat+"&longitude="+lon+
+    "&daily=temperature_2m_max,temperature_2m_min,precipitation_sum,wind_speed_10m_max"+
+    "&forecast_days=14&timezone=auto";
+  try{
+    var r = await fetch(url); var d = await r.json();
+    if(!d.daily){ setStatus("Data pawa jayni: "+(d.reason||"")); return; }
+    var x = d.daily; rows = [];
+    for(var i=0;i<x.time.length;i++){
+      rows.push({
+        "Date": x.time[i],
+        "Max Temp (°C)": x.temperature_2m_max[i],
+        "Min Temp (°C)": x.temperature_2m_min[i],
+        "Rainfall (mm)": x.precipitation_sum[i],
+        "Max Wind (km/h)": x.wind_speed_10m_max[i]
+      });
+    }
+    current = {name:name, lat:lat, lon:lon};
+    if(marker) marker.bindPopup((name||"Selected point")+"<br>"+lat+", "+lon).openPopup();
+    setStatus("Model: ECMWF IFS | Point: "+(name?name+" ":"")+"("+lat+", "+lon+")");
+    draw();
+  }catch(e){ setStatus("Error: "+e.message); }
+}
+
+function draw(){
+  if(typeof Chart === 'undefined'){ setStatus("Graph library load hoyni - browser-e khulun"); }
+  var labels = rows.map(function(r){return r["Date"];});
+  if(chart) chart.destroy();
+  if(typeof Chart !== 'undefined') chart = new Chart(document.getElementById('chart'),{
+    data:{labels:labels,datasets:[
+      {type:'bar',label:'Rainfall (mm)',data:rows.map(function(r){return r["Rainfall (mm)"];}),backgroundColor:'#7fb3e6',yAxisID:'y2'},
+      {type:'line',label:'Max Temp (°C)',data:rows.map(function(r){return r["Max Temp (°C)"];}),borderColor:'#d9534f',backgroundColor:'#d9534f',yAxisID:'y'},
+      {type:'line',label:'Min Temp (°C)',data:rows.map(function(r){return r["Min Temp (°C)"];}),borderColor:'#2e86c1',backgroundColor:'#2e86c1',yAxisID:'y'},
+      {type:'line',label:'Max Wind (km/h)',data:rows.map(function(r){return r["Max Wind (km/h)"];}),borderColor:'#27ae60',backgroundColor:'#27ae60',borderDash:[5,4],yAxisID:'y2'}
+    ]},
+    options:{responsive:true,maintainAspectRatio:false,
+      scales:{y:{title:{display:true,text:'Temperature (°C)'}},
+              y2:{position:'right',grid:{drawOnChartArea:false},title:{display:true,text:'Rain (mm) / Wind (km/h)'}}}}
+  });
+  var keys = Object.keys(rows[0]);
+  var h = "<tr>"+keys.map(function(k){return "<th>"+k+"</th>";}).join("")+"</tr>";
+  rows.forEach(function(r){ h += "<tr>"+keys.map(function(k){return "<td>"+r[k]+"</td>";}).join("")+"</tr>"; });
+  document.getElementById('tbl').innerHTML = h;
+}
+
+function downloadExcel(){
+  if(typeof XLSX === 'undefined'){ setStatus("Excel library load hoyni"); return; }
+  if(!rows.length){ setStatus("Age ekta location select korun"); return; }
+  var ws = XLSX.utils.json_to_sheet(rows);
+  var wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, "ECMWF 14day");
+  XLSX.writeFile(wb, "ECMWF_forecast_"+current.lat+"_"+current.lon+".xlsx");
+}
+
+load(DEFAULT_LAT, DEFAULT_LON, DEFAULT_NAME);
+</script>
+</body>
+</html>
