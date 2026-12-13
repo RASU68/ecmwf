@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ECMWF 14-Day Forecast</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+ body{font-family:system-ui,Arial,sans-serif;margin:0;background:#f4f6f8;color:#1b2430}
+ header{background:#0b5394;color:#fff;padding:12px 16px}
+ header h1{margin:0;font-size:18px} header small{opacity:.85}
+ .wrap{max-width:1100px;margin:auto;padding:12px}
+ .bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+ .bar input{padding:8px;border:1px solid #bbb;border-radius:6px;font-size:14px}
+ .bar button{padding:8px 14px;border:0;border-radius:6px;background:#0b5394;color:#fff;font-size:14px;cursor:pointer}
+ .bar button.green{background:#1e8449}
+ #map{height:480px;border-radius:8px;margin-bottom:10px}
+ .card{background:#fff;border-radius:8px;padding:12px;margin-bottom:10px;box-shadow:0 1px 3px #0002}
+ .chartbox{position:relative;height:320px}
+ table{border-collapse:collapse;width:100%;font-size:13px}
+ th,td{border-bottom:1px solid #e3e3e3;padding:6px;text-align:center} th{background:#eef3f8}
+ .scroll{overflow-x:auto} #status{font-size:13px;margin:4px 0;color:#555}
+#lyrbar button,#lyrbar select{padding:7px 10px;border-radius:6px;border:1px solid #bbb;font-size:14px;background:#fff}
+ #lyrbar button{background:#0b5394;color:#fff;border:0}
+ #lyrbar .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px}
+</style>
+</head>
+<body>
+<header><h1>ECMWF 14-Day Forecast</h1><small>Map-e click korun ba location search korun</small></header>
+<div class="wrap">
+ <div class="bar">
+  <input id="q" placeholder="Place name (e.g. Sylhet)" style="flex:1;min-width:160px">
+  <button onclick="searchPlace()">Search</button>
+  <input id="lat" placeholder="Latitude" style="width:100px">
+  <input id="lon" placeholder="Longitude" style="width:100px">
+  <button onclick="loadFromInputs()">Go</button>
+  <button onclick="setView('daily')">Daily</button>
+  <button onclick="setView('hourly')">3-Hourly</button>
+  <button class="green" onclick="downloadExcel()">Download Excel</button>
+ </div>
+ <div id="status">Loading...</div>
+ <div class="card" id="lyrbar">
+  <div class="row">
+   <select id="lyr" onchange="onLayer()"><option value="wind">Wind</option><option value="temp">Temperature</option><option value="rain">Rain (3h)</option></select>
+   <label><input type="checkbox" id="prt" checked onchange="onLayer()"> Wind flow</label>
+   <button onclick="loadGrid()">Load map layer</button>
+   <button id="playbtn" onclick="togglePlay()">&#9654; Play</button>
+   <span id="lstat" style="font-size:12px;color:#555"></span>
+  </div>
+  <input type="range" id="ts" min="0" max="0" value="0" style="width:100%" oninput="onTime()">
+  <div id="tlabel" style="font-weight:600;margin:4px 0"></div>
+  <div id="legend"></div>
+ </div>
+ <div id="map"></div>
+ <div class="card"><div class="chartbox"><canvas id="chart"></canvas></div></div>
+ <div class="card scroll"><table id="tbl"></table></div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script>
+// ===== Simple settings (edit here) =====
+var DEFAULT_LAT = 23.8103, DEFAULT_LON = 90.4125, DEFAULT_NAME = "Dhaka";
+// =======================================
+var view = 'hourly', hrows = [];
+var map = null, marker = null, chart = null, rows = [], current = {name:"", lat:0, lon:0};
+window.onerror = function(m){ setStatus("Error: "+m); };
+if(typeof L !== 'undefined'){
+  map = L.map('map').setView([DEFAULT_LAT, DEFAULT_LON], 7);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap'}).addTo(map);
+  map.on('click', function(e){ load(e.latlng.lat, e.latlng.lng, ""); });
+}else{
+  document.getElementById('map').innerHTML = "<p style='padding:20px'>Map load hoyni. Internet check korun ba file-ta Chrome/Safari browser-e khulun (Claude app-er vitore noy).</p>";
+}
+
+function setStatus(t){ document.getElementById('status').textContent = t; }
+
+async function searchPlace(){
+  var q = document.getElementById('q').value.trim(); if(!q) return;
+  setStatus("Searching...");
+  try{
+    var r = await fetch("https://geocoding-api.open-meteo.com/v1/search?count=1&name="+encodeURIComponent(q));
+    var d = await r.json();
+    if(!d.results){ setStatus("Place pawa jayni"); return; }
+    var p = d.results[0];
+    if(map) map.setView([p.latitude,p.longitude],9);
+    load(p.latitude,p.longitude,p.name);
+  }catch(e){ setStatus("Error: "+e.message); }
+}
+function loadFromInputs(){
+  var la=parseFloat(document.getElementById('lat').value), lo=parseFloat(document.getElementById('lon').value);
+  if(isNaN(la)||isNaN(lo)){ setStatus("Lat/Lon thik moto din"); return; }
+  if(map) map.setView([la,lo],9); load(la,lo,"");
+}
+
+async function load(lat, lon, name){
+  lat = +lat.toFixed(4); lon = +lon.toFixed(4);
+  document.getElementById('lat').value = lat; document.getElementById('lon').value = lon;
+  if(map){ if(marker) map.removeLayer(marker); marker = L.marker([lat,lon]).addTo(map); }
+  setStatus("ECMWF data load hocche...");
+  var url = "https://api.open-meteo.com/v1/ecmwf?latitude="+lat+"&longitude="+lon+
+    "&hourly=temperature_2m,precipitation,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min,precipitation_sum,wind_speed_10m_max"+
+    "&forecast_days=14&timezone=auto";
+  try{
+    var r = await fetch(url); var d = await r.json();
+    if(!d.daily){ setStatus("Data pawa jayni: "+(d.reason||"")); return; }
+    var x = d.daily; rows = [];
+    for(var i=0;i<x.time.length;i++){
+      rows.push({
+        "Date": x.time[i],
+        "Max Temp (°C)": x.temperature_2m_max[i],
+        "Min Temp (°C)": x.temperature_2m_min[i],
+        "Rainfall (mm)": x.precipitation_sum[i],
+        "Max Wind (km/h)": x.wind_speed_10m_max[i]
+      });
+    }
+    hrows = [];
+    if(d.hourly){
+      var h = d.hourly;
+      for(var j=0;j<h.time.length;j++){
+        var hh = parseInt(h.time[j].slice(11,13),10);
+        if(hh%3!==0) continue;
+        var rain = 0;
+        for(var k=Math.max(0,j-2);k<=j;k++){ rain += (h.precipitation[k]||0); }
+        hrows.push({"Date":h.time[j].slice(0,10),"Time":h.time[j].slice(11,16),"Temp (°C)":h.temperature_2m[j],"Rainfall 3h (mm)":+rain.toFixed(1),"Wind (km/h)":h.wind_speed_10m[j]});
+      }
+    }
+    current = {name:name, lat:lat, lon:lon};
+    if(marker) marker.bindPopup((name||"Selected point")+"<br>"+lat+", "+lon).openPopup();
+    setStatus("Model: ECMWF IFS | Point: "+(name?name+" ":"")+"("+lat+", "+lon+")");
+    draw();
+  }catch(e){ setStatus("Error: "+e.message); }
+}
+
+function setView(v){ view = v; if(rows.length) draw(); }
+
+function draw(){
+  var hourly = (view === 'hourly' && hrows.length > 0);
+  var data = hourly ? hrows : rows;
+  var labels = data.map(function(r){ return hourly ? r["Date"].slice(5)+" "+r["Time"] : r["Date"]; });
+  var ds;
+  if(hourly){
+    ds = [
+      {type:'bar',label:'Rainfall 3h (mm)',data:data.map(function(r){return r["Rainfall 3h (mm)"];}),backgroundColor:'#7fb3e6',yAxisID:'y2'},
+      {type:'line',label:'Temp (°C)',data:data.map(function(r){return r["Temp (°C)"];}),borderColor:'#d9534f',backgroundColor:'#d9534f',pointRadius:1,yAxisID:'y'},
+      {type:'line',label:'Wind (km/h)',data:data.map(function(r){return r["Wind (km/h)"];}),borderColor:'#27ae60',backgroundColor:'#27ae60',borderDash:[5,4],pointRadius:1,yAxisID:'y2'}
+    ];
+  }else{
+    ds = [
+      {type:'bar',label:'Rainfall (mm)',data:data.map(function(r){return r["Rainfall (mm)"];}),backgroundColor:'#7fb3e6',yAxisID:'y2'},
+      {type:'line',label:'Max Temp (°C)',data:data.map(function(r){return r["Max Temp (°C)"];}),borderColor:'#d9534f',backgroundColor:'#d9534f',yAxisID:'y'},
+      {type:'line',label:'Min Temp (°C)',data:data.map(function(r){return r["Min Temp (°C)"];}),borderColor:'#2e86c1',backgroundColor:'#2e86c1',yAxisID:'y'},
+      {type:'line',label:'Max Wind (km/h)',data:data.map(function(r){return r["Max Wind (km/h)"];}),borderColor:'#27ae60',backgroundColor:'#27ae60',borderDash:[5,4],yAxisID:'y2'}
+    ];
+  }
+  if(typeof Chart === 'undefined'){ setStatus("Graph library load hoyni - browser-e khulun"); }
+  else{
+    if(chart) chart.destroy();
+    chart = new Chart(document.getElementById('chart'),{
+      data:{labels:labels,datasets:ds},
+      options:{responsive:true,maintainAspectRatio:false,
+        scales:{y:{title:{display:true,text:'Temperature (°C)'}},
+                y2:{position:'right',grid:{drawOnChartArea:false},title:{display:true,text:'Rain (mm) / Wind (km/h)'}}}}
+    });
+  }
+  var keys = Object.keys(data[0]);
+  var h = "<tr>"+keys.map(function(k){return "<th>"+k+"</th>";}).join("")+"</tr>";
+  data.forEach(function(r){ h += "<tr>"+keys.map(function(k){return "<td>"+r[k]+"</td>";}).join("")+"</tr>"; });
+  document.getElementById('tbl').innerHTML = h;
+}
+
+function downloadExcel(){
+  if(!rows.length){ setStatus("Age ekta location select korun"); return; }
+  if(typeof XLSX === 'undefined'){ setStatus("Excel library load hoyni"); return; }
+  var wb = XLSX.utils.book_new();
+  if(hrows.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(hrows), "3-Hourly");
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), "Daily");
+  XLSX.writeFile(wb, "ECMWF_forecast_"+current.lat+"_"+current.lon+".xlsx");
+}
+
+// ===== Windy-style map layers =====
+var G=null, T=0, VF=null, fCanvas=null, pCanvas=null, P=[], NP=900, raf=null, playTimer=null, VCELL=16, GN=8;
+var RAMPS={
+ temp:[[0,[70,40,150]],[.2,[40,100,220]],[.4,[60,200,170]],[.6,[240,220,60]],[.8,[245,140,40]],[1,[210,40,40]]],
+ wind:[[0,[120,200,255]],[.3,[90,200,120]],[.6,[240,220,60]],[.8,[245,140,40]],[1,[200,30,120]]],
+ rain:[[0,[170,220,255]],[.3,[60,140,240]],[.6,[30,60,200]],[.8,[130,40,190]],[1,[200,0,120]]]
+};
+function rampColor(name,t,alpha){
+  var st=RAMPS[name]; t=Math.max(0,Math.min(1,t));
+  for(var i=1;i<st.length;i++){
+    if(t<=st[i][0]){
+      var a=st[i-1], b=st[i], f=(t-a[0])/(b[0]-a[0]);
+      return "rgba("+Math.round(a[1][0]+(b[1][0]-a[1][0])*f)+","+Math.round(a[1][1]+(b[1][1]-a[1][1])*f)+","+Math.round(a[1][2]+(b[1][2]-a[1][2])*f)+","+alpha+")";
+    }
+  }
+  var l=st[st.length-1][1]; return "rgba("+l[0]+","+l[1]+","+l[2]+","+alpha+")";
+}
+function curLayer(){ return document.getElementById('lyr').value; }
+function layerArr(){ var l=curLayer(); return l==='temp'?G.temp[T]:(l==='rain'?G.rain[T]:G.spd[T]); }
+function layerColor(val){
+  var l=curLayer();
+  if(l==='temp') return rampColor('temp',(val-G.tmin)/((G.tmax-G.tmin)||1),0.6);
+  if(l==='rain'){ if(val<0.1) return null; return rampColor('rain',Math.sqrt(val/30),0.7); }
+  return rampColor('wind',val/15,0.55);
+}
+function sample(arr,lat,lon){
+  var fy=(lat-G.s)/(G.n-G.s)*(G.NY-1), fx=(lon-G.w)/(G.e-G.w)*(G.NX-1);
+  if(fy<0||fx<0||fy>G.NY-1||fx>G.NX-1) return null;
+  var y0=Math.floor(fy), x0=Math.floor(fx), y1=Math.min(y0+1,G.NY-1), x1=Math.min(x0+1,G.NX-1), dy=fy-y0, dx=fx-x0, N=G.NX;
+  return arr[y0*N+x0]*(1-dx)*(1-dy)+arr[y0*N+x1]*dx*(1-dy)+arr[y1*N+x0]*(1-dx)*dy+arr[y1*N+x1]*dx*dy;
+}
+function initCanvases(){
+  var c=map.getContainer();
+  function mk(z,blur){
+    var e=document.createElement('canvas');
+    e.style.cssText="position:absolute;left:0;top:0;pointer-events:none;z-index:"+z+(blur?";filter:blur(5px)":"");
+    c.appendChild(e); return e;
+  }
+  fCanvas=mk(450,true); pCanvas=mk(451,false); sizeCanvases();
+}
+function sizeCanvases(){ var s=map.getSize(); [fCanvas,pCanvas].forEach(function(e){ e.width=s.x; e.height=s.y; }); }
+function clearCanvases(){
+  [fCanvas,pCanvas].forEach(function(e){ e.getContext('2d').clearRect(0,0,e.width,e.height); });
+}
+function drawField(){
+  var ctx=fCanvas.getContext('2d'); ctx.clearRect(0,0,fCanvas.width,fCanvas.height);
+  if(!G) return;
+  var arr=layerArr(), cell=6, w=fCanvas.width, h=fCanvas.height;
+  for(var y=0;y<h;y+=cell){
+    for(var x=0;x<w;x+=cell){
+      var ll=map.containerPointToLatLng([x+cell/2,y+cell/2]);
+      var val=sample(arr,ll.lat,ll.lng); if(val===null) continue;
+      var col=layerColor(val); if(!col) continue;
+      ctx.fillStyle=col; ctx.fillRect(x,y,cell,cell);
+    }
+  }
+}
+function buildVF(){
+  if(!G){ VF=null; return; }
+  var sz=map.getSize(), cols=Math.ceil(sz.x/VCELL), nr=Math.ceil(sz.y/VCELL);
+  var u=new Float32Array(cols*nr), v=new Float32Array(cols*nr), ok=new Uint8Array(cols*nr);
+  for(var r=0;r<nr;r++){
+    for(var c=0;c<cols;c++){
+      var ll=map.containerPointToLatLng([c*VCELL+VCELL/2,r*VCELL+VCELL/2]);
+      var uu=sample(G.u[T],ll.lat,ll.lng); if(uu===null) continue;
+      var i=r*cols+c; u[i]=uu; v[i]=sample(G.v[T],ll.lat,ll.lng); ok[i]=1;
+    }
+  }
+  VF={u:u,v:v,ok:ok,cols:cols,nr:nr};
+}
+function resetP(p){
+  p.x=Math.random()*pCanvas.width; p.y=Math.random()*pCanvas.height; p.age=30+Math.random()*60;
+}
+function initParticles(){ P=[]; for(var i=0;i<NP;i++){ var p={}; resetP(p); P.push(p); } }
+function frame(){
+  raf=requestAnimationFrame(frame);
+  var ctx=pCanvas.getContext('2d');
+  if(!VF||!document.getElementById('prt').checked){ return; }
+  ctx.globalCompositeOperation='destination-out'; ctx.fillStyle='rgba(0,0,0,0.07)';
+  ctx.fillRect(0,0,pCanvas.width,pCanvas.height);
+  ctx.globalCompositeOperation='source-over'; ctx.strokeStyle='rgba(255,255,255,0.9)'; ctx.lineWidth=1.3;
+  ctx.beginPath();
+  for(var i=0;i<P.length;i++){
+    var p=P[i], ci=Math.floor(p.x/VCELL), ri=Math.floor(p.y/VCELL), idx=ri*VF.cols+ci;
+    if(p.x<0||p.y<0||ci>=VF.cols||ri>=VF.nr||!VF.ok[idx]||--p.age<=0){ resetP(p); continue; }
+    var nx=p.x+VF.u[idx]*0.18, ny=p.y-VF.v[idx]*0.18;
+    ctx.moveTo(p.x,p.y); ctx.lineTo(nx,ny); p.x=nx; p.y=ny;
+  }
+  ctx.stroke();
+}
+function updateLegend(){
+  var l=curLayer(), st=RAMPS[l];
+  var g=st.map(function(s){ return rampColor(l,s[0],1)+" "+(s[0]*100)+"%"; }).join(",");
+  var lo=0, hi=15, u="m/s";
+  if(l==='temp'){ lo=G?G.tmin:0; hi=G?G.tmax:40; u="°C"; }
+  if(l==='rain'){ hi=30; u="mm / 3h"; }
+  document.getElementById('legend').innerHTML="<div style='height:10px;border-radius:5px;background:linear-gradient(to right,"+g+")'></div>"+
+    "<div style='display:flex;justify-content:space-between;font-size:12px'><span>"+lo+"</span><span>"+u+"</span><span>"+hi+"</span></div>";
+}
+function redrawLayers(){
+  if(!G) return;
+  drawField(); buildVF();
+  var ctx=pCanvas.getContext('2d'); ctx.clearRect(0,0,pCanvas.width,pCanvas.height);
+}
+function onLayer(){
+  updateLegend(); redrawLayers();
+  if(!document.getElementById('prt').checked) pCanvas.getContext('2d').clearRect(0,0,pCanvas.width,pCanvas.height);
+}
+function onTime(){
+  T=parseInt(document.getElementById('ts').value,10);
+  document.getElementById('tlabel').textContent=G?G.labels[T]:"";
+  drawField(); buildVF();
+}
+function togglePlay(){
+  var b=document.getElementById('playbtn');
+  if(playTimer){ clearInterval(playTimer); playTimer=null; b.innerHTML="&#9654; Play"; return; }
+  if(!G) return;
+  b.innerHTML="&#10074;&#10074; Pause";
+  playTimer=setInterval(function(){
+    var ts=document.getElementById('ts'); ts.value=(parseInt(ts.value,10)+1)%G.labels.length; onTime();
+  },700);
+}
+async function loadGrid(){
+  if(!map) return;
+  var ls=document.getElementById('lstat'); ls.textContent="Layer data load hocche...";
+  var b=map.getBounds().pad(0.1), s=Math.max(-89,b.getSouth()), n=Math.min(89,b.getNorth()), w=b.getWest(), e=b.getEast();
+  var lats=[], lons=[];
+  for(var i=0;i<GN;i++){ for(var j=0;j<GN;j++){ lats.push((s+(n-s)*i/(GN-1)).toFixed(2)); lons.push((w+(e-w)*j/(GN-1)).toFixed(2)); } }
+  var url="https://api.open-meteo.com/v1/ecmwf?latitude="+lats.join(",")+"&longitude="+lons.join(",")+
+    "&hourly=temperature_2m,precipitation,wind_speed_10m,wind_direction_10m&wind_speed_unit=ms&forecast_days=14&timezone=auto";
+  try{
+    var r=await fetch(url); var res=await r.json();
+    if(!Array.isArray(res)){ ls.textContent="Error: "+(res.reason||"data pawa jayni"); return; }
+    var times=res[0].hourly.time, idxs=[], labels=[];
+    for(var k=0;k<times.length;k++){
+      if(parseInt(times[k].slice(11,13),10)%3===0){ idxs.push(k); labels.push(times[k].slice(5,10)+" "+times[k].slice(11,16)); }
+    }
+    var NP2=GN*GN, nT=idxs.length, g={s:s,n:n,w:w,e:e,NY:GN,NX:GN,labels:labels,temp:[],rain:[],u:[],v:[],spd:[],tmin:99,tmax:-99};
+    for(var t=0;t<nT;t++){ g.temp.push(new Float32Array(NP2)); g.rain.push(new Float32Array(NP2)); g.u.push(new Float32Array(NP2)); g.v.push(new Float32Array(NP2)); g.spd.push(new Float32Array(NP2)); }
+    for(var p=0;p<NP2;p++){
+      var H=res[p].hourly;
+      for(var t2=0;t2<nT;t2++){
+        var jj=idxs[t2], sp=H.wind_speed_10m[jj]||0, dr=(H.wind_direction_10m[jj]||0)*Math.PI/180, rain=0, tp=H.temperature_2m[jj];
+        if(tp===null||tp===undefined) tp=0;
+        for(var q=Math.max(0,jj-2);q<=jj;q++){ rain+=(H.precipitation[q]||0); }
+        g.temp[t2][p]=tp; g.rain[t2][p]=rain; g.spd[t2][p]=sp; g.u[t2][p]=-sp*Math.sin(dr); g.v[t2][p]=-sp*Math.cos(dr);
+        if(tp<g.tmin) g.tmin=tp; if(tp>g.tmax) g.tmax=tp;
+      }
+    }
+    g.tmin=Math.floor(g.tmin); g.tmax=Math.ceil(g.tmax);
+    G=g;
+    var start=0, now=Date.now()-3*3600*1000;
+    for(var z=0;z<labels.length;z++){ if(new Date(times[idxs[z]]).getTime()>=now){ start=z; break; } }
+    T=start;
+    var ts=document.getElementById('ts'); ts.max=labels.length-1; ts.value=T;
+    document.getElementById('tlabel').textContent=labels[T];
+    ls.textContent="Model: ECMWF IFS";
+    updateLegend(); redrawLayers();
+  }catch(err){ ls.textContent="Error: "+err.message; }
+}
+if(map){
+  initCanvases(); initParticles(); updateLegend();
+  map.on('movestart', function(){ clearCanvases(); VF=null; });
+  map.on('moveend', function(){ redrawLayers(); });
+  map.on('resize', function(){ sizeCanvases(); initParticles(); redrawLayers(); });
+  frame();
+  loadGrid();
+}else{
+  document.getElementById('lstat').textContent="Map load hoyni";
+}
+
+load(DEFAULT_LAT, DEFAULT_LON, DEFAULT_NAME);
+</script>
+</body>
+</html>
