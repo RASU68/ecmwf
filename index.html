@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ECMWF 14-Day Forecast</title>
+<title>Weather Forecast Models</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <style>
  body{font-family:system-ui,Arial,sans-serif;margin:0;background:#f4f6f8;color:#1b2430}
@@ -23,10 +23,11 @@
 #lyrbar button,#lyrbar select{padding:7px 10px;border-radius:6px;border:1px solid #bbb;font-size:14px;background:#fff}
  #lyrbar button{background:#0b5394;color:#fff;border:0}
  #lyrbar .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px}
+#mchecks label{display:inline-block;margin:3px 12px 3px 0;font-size:13px}
 </style>
 </head>
 <body>
-<header><h1>ECMWF 14-Day Forecast</h1><small>Map-e click korun ba location search korun</small></header>
+<header><h1>Weather Forecast Models (ECMWF, GFS, ICON ...)</h1><small>Map-e click korun ba location search korun</small></header>
 <div class="wrap">
  <div class="bar">
   <input id="q" placeholder="Place name (e.g. Sylhet)" style="flex:1;min-width:160px">
@@ -36,11 +37,14 @@
   <button onclick="loadFromInputs()">Go</button>
   <button onclick="setView('daily')">Daily</button>
   <button onclick="setView('hourly')">3-Hourly</button>
+  <select id="var" onchange="draw()" style="padding:8px;border-radius:6px"></select>
   <button class="green" onclick="downloadExcel()">Download Excel</button>
  </div>
  <div id="status">Loading...</div>
+ <div class="card"><b>Models (graph, table, Excel):</b><div id="mchecks"></div></div>
  <div class="card" id="lyrbar">
   <div class="row">
+   <select id="mmodel" onchange="loadGrid()"></select>
    <select id="lyr" onchange="onLayer()"><option value="wind">Wind</option><option value="temp">Temperature</option><option value="rain">Rain (3h)</option></select>
    <label><input type="checkbox" id="prt" checked onchange="onLayer()"> Wind flow</label>
    <button onclick="loadGrid()">Load map layer</button>
@@ -94,90 +98,110 @@ function loadFromInputs(){
   if(map) map.setView([la,lo],9); load(la,lo,"");
 }
 
-async function load(lat, lon, name){
-  lat = +lat.toFixed(4); lon = +lon.toFixed(4);
-  document.getElementById('lat').value = lat; document.getElementById('lon').value = lon;
-  if(map){ if(marker) map.removeLayer(marker); marker = L.marker([lat,lon]).addTo(map); }
-  setStatus("ECMWF data load hocche...");
-  var url = "https://api.open-meteo.com/v1/ecmwf?latitude="+lat+"&longitude="+lon+
-    "&hourly=temperature_2m,precipitation,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min,precipitation_sum,wind_speed_10m_max"+
-    "&forecast_days=14&timezone=auto";
-  try{
-    var r = await fetch(url); var d = await r.json();
-    if(!d.daily){ setStatus("Data pawa jayni: "+(d.reason||"")); return; }
-    var x = d.daily; rows = [];
-    for(var i=0;i<x.time.length;i++){
-      rows.push({
-        "Date": x.time[i],
-        "Max Temp (°C)": x.temperature_2m_max[i],
-        "Min Temp (°C)": x.temperature_2m_min[i],
-        "Rainfall (mm)": x.precipitation_sum[i],
-        "Max Wind (km/h)": x.wind_speed_10m_max[i]
-      });
-    }
-    hrows = [];
-    if(d.hourly){
-      var h = d.hourly;
-      for(var j=0;j<h.time.length;j++){
-        var hh = parseInt(h.time[j].slice(11,13),10);
-        if(hh%3!==0) continue;
-        var rain = 0;
-        for(var k=Math.max(0,j-2);k<=j;k++){ rain += (h.precipitation[k]||0); }
-        hrows.push({"Date":h.time[j].slice(0,10),"Time":h.time[j].slice(11,16),"Temp (°C)":h.temperature_2m[j],"Rainfall 3h (mm)":+rain.toFixed(1),"Wind (km/h)":h.wind_speed_10m[j]});
-      }
-    }
-    current = {name:name, lat:lat, lon:lon};
-    if(marker) marker.bindPopup((name||"Selected point")+"<br>"+lat+", "+lon).openPopup();
-    setStatus("Model: ECMWF IFS | Point: "+(name?name+" ":"")+"("+lat+", "+lon+")");
-    draw();
-  }catch(e){ setStatus("Error: "+e.message); }
+var MODELS=[["ecmwf_ifs025","ECMWF IFS (15d)"],["gfs_seamless","NOAA GFS (16d)"],["icon_seamless","DWD ICON (7d)"],["gem_seamless","Canada GEM (10d)"],["jma_seamless","JMA Japan (11d)"],["meteofrance_seamless","Meteo-France (4d)"],["ukmo_seamless","UK Met Office (7d)"],["cma_grapes_global","CMA China (10d)"],["bom_access_global","BoM Australia (10d)"]];
+var COLORS=["#d9534f","#2e86c1","#27ae60","#f39c12","#8e44ad","#16a085","#7f8c8d","#c0392b","#2c3e50"];
+var MD={};
+var VARS={hourly:[["temp","Temperature (°C)"],["rain","Rainfall 3h (mm)"],["wind","Wind (km/h)"]],daily:[["tmax","Max Temp (°C)"],["tmin","Min Temp (°C)"],["rain","Rainfall (mm)"],["wind","Max Wind (km/h)"]]};
+function midx(id){ for(var i=0;i<MODELS.length;i++){ if(MODELS[i][0]===id) return i; } return 0; }
+function mname(id){ return MODELS[midx(id)][1]; }
+function selModels(){ return Array.prototype.slice.call(document.querySelectorAll('#mchecks input:checked')).map(function(e){return e.value;}); }
+function pick(H,n,id){ return H[n+"_"+id]||H[n]; }
+function fillVars(){
+  var sel=document.getElementById('var'), cur=sel.value;
+  sel.innerHTML=VARS[view].map(function(x){ return "<option value='"+x[0]+"'>"+x[1]+"</option>"; }).join("");
+  if(cur&&VARS[view].some(function(x){return x[0]===cur;})) sel.value=cur;
 }
-
-function setView(v){ view = v; if(rows.length) draw(); }
-
-function draw(){
-  var hourly = (view === 'hourly' && hrows.length > 0);
-  var data = hourly ? hrows : rows;
-  var labels = data.map(function(r){ return hourly ? r["Date"].slice(5)+" "+r["Time"] : r["Date"]; });
-  var ds;
-  if(hourly){
-    ds = [
-      {type:'bar',label:'Rainfall 3h (mm)',data:data.map(function(r){return r["Rainfall 3h (mm)"];}),backgroundColor:'#7fb3e6',yAxisID:'y2'},
-      {type:'line',label:'Temp (°C)',data:data.map(function(r){return r["Temp (°C)"];}),borderColor:'#d9534f',backgroundColor:'#d9534f',pointRadius:1,yAxisID:'y'},
-      {type:'line',label:'Wind (km/h)',data:data.map(function(r){return r["Wind (km/h)"];}),borderColor:'#27ae60',backgroundColor:'#27ae60',borderDash:[5,4],pointRadius:1,yAxisID:'y2'}
-    ];
-  }else{
-    ds = [
-      {type:'bar',label:'Rainfall (mm)',data:data.map(function(r){return r["Rainfall (mm)"];}),backgroundColor:'#7fb3e6',yAxisID:'y2'},
-      {type:'line',label:'Max Temp (°C)',data:data.map(function(r){return r["Max Temp (°C)"];}),borderColor:'#d9534f',backgroundColor:'#d9534f',yAxisID:'y'},
-      {type:'line',label:'Min Temp (°C)',data:data.map(function(r){return r["Min Temp (°C)"];}),borderColor:'#2e86c1',backgroundColor:'#2e86c1',yAxisID:'y'},
-      {type:'line',label:'Max Wind (km/h)',data:data.map(function(r){return r["Max Wind (km/h)"];}),borderColor:'#27ae60',backgroundColor:'#27ae60',borderDash:[5,4],yAxisID:'y2'}
-    ];
+function setView(v){ view=v; fillVars(); if(Object.keys(MD).length) draw(); }
+function onModels(){ if(current.lat||current.lon) load(current.lat,current.lon,current.name); }
+async function fetchModel(lat,lon,id){
+  var url="https://api.open-meteo.com/v1/forecast?latitude="+lat+"&longitude="+lon+"&models="+id+"&hourly=temperature_2m,precipitation,wind_speed_10m&forecast_days=16&timezone=auto";
+  var r=await fetch(url), d=await r.json();
+  if(!d.hourly) throw new Error(d.reason||"no data");
+  return {time:d.hourly.time,temp:pick(d.hourly,"temperature_2m",id),rain:pick(d.hourly,"precipitation",id),wind:pick(d.hourly,"wind_speed_10m",id)};
+}
+async function load(lat, lon, name){
+  lat=+(+lat).toFixed(4); lon=+(+lon).toFixed(4);
+  document.getElementById('lat').value=lat; document.getElementById('lon').value=lon;
+  if(map){ if(marker) map.removeLayer(marker); marker=L.marker([lat,lon]).addTo(map); }
+  var ids=selModels(); if(!ids.length){ setStatus("Kom pokkhe 1ta model tick korun"); return; }
+  current={name:name,lat:lat,lon:lon}; setStatus("Data load hocche...");
+  var res=await Promise.all(ids.map(function(id){ return fetchModel(lat,lon,id).catch(function(e){ return {err:e.message}; }); }));
+  MD={}; var bad=[];
+  res.forEach(function(x,i){ if(x.err) bad.push(mname(ids[i])); else MD[ids[i]]=x; });
+  if(marker) marker.bindPopup((name||"Selected point")+"<br>"+lat+", "+lon).openPopup();
+  setStatus("Point: "+(name?name+" ":"")+"("+lat+", "+lon+")"+(bad.length?" | Data pawa jayni: "+bad.join(", "):""));
+  if(Object.keys(MD).length) draw();
+}
+function hourlyRows(m){
+  var out=[];
+  for(var j=0;j<m.time.length;j++){
+    if(parseInt(m.time[j].slice(11,13),10)%3) continue;
+    var rs=null; for(var k=Math.max(0,j-2);k<=j;k++){ var q=m.rain[k]; if(q!=null) rs=(rs||0)+q; }
+    out.push({d:m.time[j].slice(0,10),t:m.time[j].slice(11,16),temp:m.temp[j],rain:rs==null?null:+rs.toFixed(1),wind:m.wind[j]});
   }
-  if(typeof Chart === 'undefined'){ setStatus("Graph library load hoyni - browser-e khulun"); }
+  return out;
+}
+function dailyRows(m){
+  var map={}, order=[];
+  for(var j=0;j<m.time.length;j++){
+    var d=m.time[j].slice(0,10);
+    if(!map[d]){ map[d]={d:d,tmax:null,tmin:null,rain:null,wind:null}; order.push(d); }
+    var o=map[d], t=m.temp[j], q=m.rain[j], w=m.wind[j];
+    if(t!=null){ o.tmax=o.tmax==null?t:Math.max(o.tmax,t); o.tmin=o.tmin==null?t:Math.min(o.tmin,t); }
+    if(q!=null) o.rain=(o.rain||0)+q;
+    if(w!=null) o.wind=o.wind==null?w:Math.max(o.wind,w);
+  }
+  return order.map(function(d){ var o=map[d]; if(o.rain!=null) o.rain=+o.rain.toFixed(1); return o; });
+}
+function allRows(v){ var R={}; Object.keys(MD).forEach(function(id){ R[id]=(v==='hourly')?hourlyRows(MD[id]):dailyRows(MD[id]); }); return R; }
+function draw(){
+  var ids=Object.keys(MD); if(!ids.length) return;
+  var v=document.getElementById('var').value||VARS[view][0][0];
+  var lab=VARS[view].filter(function(x){return x[0]===v;})[0][1];
+  var R=allRows(view), base=R[ids[0]], isRain=(v==='rain');
+  var labels=base.map(function(r){ return view==='hourly'?r.d.slice(5)+" "+r.t:r.d; });
+  var ds=ids.map(function(id){
+    var c=COLORS[midx(id)];
+    return {type:isRain?'bar':'line',label:mname(id),data:R[id].map(function(r){return r[v];}),borderColor:c,backgroundColor:c,pointRadius:view==='hourly'?0:2};
+  });
+  if(typeof Chart==='undefined'){ setStatus("Graph library load hoyni - browser-e khulun"); }
   else{
     if(chart) chart.destroy();
-    chart = new Chart(document.getElementById('chart'),{
-      data:{labels:labels,datasets:ds},
-      options:{responsive:true,maintainAspectRatio:false,
-        scales:{y:{title:{display:true,text:'Temperature (°C)'}},
-                y2:{position:'right',grid:{drawOnChartArea:false},title:{display:true,text:'Rain (mm) / Wind (km/h)'}}}}
-    });
+    chart=new Chart(document.getElementById('chart'),{data:{labels:labels,datasets:ds},
+      options:{responsive:true,maintainAspectRatio:false,scales:{y:{title:{display:true,text:lab}}}}});
   }
-  var keys = Object.keys(data[0]);
-  var h = "<tr>"+keys.map(function(k){return "<th>"+k+"</th>";}).join("")+"</tr>";
-  data.forEach(function(r){ h += "<tr>"+keys.map(function(k){return "<td>"+r[k]+"</td>";}).join("")+"</tr>"; });
-  document.getElementById('tbl').innerHTML = h;
+  var h="<tr><th>Date</th>"+(view==='hourly'?"<th>Time</th>":"")+ids.map(function(id){return "<th>"+mname(id)+"</th>";}).join("")+"</tr>";
+  base.forEach(function(r,i){
+    h+="<tr><td>"+r.d+"</td>"+(view==='hourly'?"<td>"+r.t+"</td>":"")+ids.map(function(id){ var x=R[id][i]; return "<td>"+((x&&x[v]!=null)?x[v]:"-")+"</td>"; }).join("")+"</tr>";
+  });
+  document.getElementById('tbl').innerHTML=h;
 }
-
 function downloadExcel(){
-  if(!rows.length){ setStatus("Age ekta location select korun"); return; }
-  if(typeof XLSX === 'undefined'){ setStatus("Excel library load hoyni"); return; }
-  var wb = XLSX.utils.book_new();
-  if(hrows.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(hrows), "3-Hourly");
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), "Daily");
-  XLSX.writeFile(wb, "ECMWF_forecast_"+current.lat+"_"+current.lon+".xlsx");
+  var ids=Object.keys(MD);
+  if(!ids.length){ setStatus("Age ekta location select korun"); return; }
+  if(typeof XLSX==='undefined'){ setStatus("Excel library load hoyni"); return; }
+  var wb=XLSX.utils.book_new();
+  function cv(x){ return x==null?"":x; }
+  ["hourly","daily"].forEach(function(vw){
+    var R=allRows(vw), base=R[ids[0]], out=[];
+    base.forEach(function(r,i){
+      var row={"Date":r.d}; if(vw==='hourly') row["Time"]=r.t;
+      ids.forEach(function(id){
+        var x=R[id][i]||{}, n=mname(id);
+        if(vw==='hourly'){ row[n+" Temp (C)"]=cv(x.temp); row[n+" Rain 3h (mm)"]=cv(x.rain); row[n+" Wind (km/h)"]=cv(x.wind); }
+        else{ row[n+" Max Temp (C)"]=cv(x.tmax); row[n+" Min Temp (C)"]=cv(x.tmin); row[n+" Rain (mm)"]=cv(x.rain); row[n+" Max Wind (km/h)"]=cv(x.wind); }
+      });
+      out.push(row);
+    });
+    XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(out),vw==='hourly'?"3-Hourly":"Daily");
+  });
+  XLSX.writeFile(wb,"Forecast_"+current.lat+"_"+current.lon+".xlsx");
 }
+document.getElementById('mchecks').innerHTML=MODELS.map(function(m,i){
+  return "<label><input type='checkbox' value='"+m[0]+"'"+(i===0?" checked":"")+" onchange='onModels()'> <span style='color:"+COLORS[i]+"'>&#9632;</span> "+m[1]+"</label>";
+}).join("");
+document.getElementById('mmodel').innerHTML=MODELS.map(function(m){ return "<option value='"+m[0]+"'>"+m[1]+"</option>"; }).join("");
+fillVars();
 
 // ===== Windy-style map layers =====
 var G=null, T=0, VF=null, fCanvas=null, pCanvas=null, P=[], NP=900, raf=null, playTimer=null, VCELL=16, GN=8;
@@ -204,7 +228,8 @@ function layerColor(val){
   if(l==='rain'){ if(val<0.1) return null; return rampColor('rain',Math.sqrt(val/30),0.7); }
   return rampColor('wind',val/15,0.55);
 }
-function sample(arr,lat,lon){
+function sample(arr,lat,lon){ var q=sample0(arr,lat,lon); return (q!==null&&isNaN(q))?null:q; }
+function sample0(arr,lat,lon){
   var fy=(lat-G.s)/(G.n-G.s)*(G.NY-1), fx=(lon-G.w)/(G.e-G.w)*(G.NX-1);
   if(fy<0||fx<0||fy>G.NY-1||fx>G.NX-1) return null;
   var y0=Math.floor(fy), x0=Math.floor(fx), y1=Math.min(y0+1,G.NY-1), x1=Math.min(x0+1,G.NX-1), dy=fy-y0, dx=fx-x0, N=G.NX;
@@ -305,10 +330,10 @@ async function loadGrid(){
   if(!map) return;
   var ls=document.getElementById('lstat'); ls.textContent="Layer data load hocche...";
   var b=map.getBounds().pad(0.1), s=Math.max(-89,b.getSouth()), n=Math.min(89,b.getNorth()), w=b.getWest(), e=b.getEast();
-  var lats=[], lons=[];
+  var gm=document.getElementById('mmodel').value, lats=[], lons=[];
   for(var i=0;i<GN;i++){ for(var j=0;j<GN;j++){ lats.push((s+(n-s)*i/(GN-1)).toFixed(2)); lons.push((w+(e-w)*j/(GN-1)).toFixed(2)); } }
   var url="https://api.open-meteo.com/v1/ecmwf?latitude="+lats.join(",")+"&longitude="+lons.join(",")+
-    "&hourly=temperature_2m,precipitation,wind_speed_10m,wind_direction_10m&wind_speed_unit=ms&forecast_days=14&timezone=auto";
+    "&models="+gm+"&hourly=temperature_2m,precipitation,wind_speed_10m,wind_direction_10m&wind_speed_unit=ms&forecast_days=16&timezone=auto";
   try{
     var r=await fetch(url); var res=await r.json();
     if(!Array.isArray(res)){ ls.textContent="Error: "+(res.reason||"data pawa jayni"); return; }
@@ -319,15 +344,19 @@ async function loadGrid(){
     var NP2=GN*GN, nT=idxs.length, g={s:s,n:n,w:w,e:e,NY:GN,NX:GN,labels:labels,temp:[],rain:[],u:[],v:[],spd:[],tmin:99,tmax:-99};
     for(var t=0;t<nT;t++){ g.temp.push(new Float32Array(NP2)); g.rain.push(new Float32Array(NP2)); g.u.push(new Float32Array(NP2)); g.v.push(new Float32Array(NP2)); g.spd.push(new Float32Array(NP2)); }
     for(var p=0;p<NP2;p++){
-      var H=res[p].hourly;
+      var H=res[p].hourly, ST=pick(H,"temperature_2m",gm), SP=pick(H,"wind_speed_10m",gm), SD=pick(H,"wind_direction_10m",gm), SR=pick(H,"precipitation",gm);
       for(var t2=0;t2<nT;t2++){
-        var jj=idxs[t2], sp=H.wind_speed_10m[jj]||0, dr=(H.wind_direction_10m[jj]||0)*Math.PI/180, rain=0, tp=H.temperature_2m[jj];
-        if(tp===null||tp===undefined) tp=0;
-        for(var q=Math.max(0,jj-2);q<=jj;q++){ rain+=(H.precipitation[q]||0); }
-        g.temp[t2][p]=tp; g.rain[t2][p]=rain; g.spd[t2][p]=sp; g.u[t2][p]=-sp*Math.sin(dr); g.v[t2][p]=-sp*Math.cos(dr);
+        var jj=idxs[t2], sp=SP[jj], tp=ST[jj], rain=null;
+        if(sp==null||tp==null){ g.temp[t2][p]=NaN; g.rain[t2][p]=NaN; g.spd[t2][p]=NaN; g.u[t2][p]=NaN; g.v[t2][p]=NaN; continue; }
+        var dr=(SD[jj]||0)*Math.PI/180;
+        for(var q=Math.max(0,jj-2);q<=jj;q++){ if(SR[q]!=null) rain=(rain||0)+SR[q]; }
+        g.temp[t2][p]=tp; g.rain[t2][p]=rain||0; g.spd[t2][p]=sp; g.u[t2][p]=-sp*Math.sin(dr); g.v[t2][p]=-sp*Math.cos(dr);
         if(tp<g.tmin) g.tmin=tp; if(tp>g.tmax) g.tmax=tp;
       }
     }
+    var last=nT-1; while(last>0&&isNaN(g.temp[last][0])) last--;
+    if(g.tmin>g.tmax){ ls.textContent="Ei model-er data ei area-te nei"; return; }
+    [g.temp,g.rain,g.u,g.v,g.spd,labels].forEach(function(a){ a.length=last+1; });
     g.tmin=Math.floor(g.tmin); g.tmax=Math.ceil(g.tmax);
     G=g;
     var start=0, now=Date.now()-3*3600*1000;
@@ -335,7 +364,7 @@ async function loadGrid(){
     T=start;
     var ts=document.getElementById('ts'); ts.max=labels.length-1; ts.value=T;
     document.getElementById('tlabel').textContent=labels[T];
-    ls.textContent="Model: ECMWF IFS";
+    ls.textContent="Model: "+mname(gm);
     updateLegend(); redrawLayers();
   }catch(err){ ls.textContent="Error: "+err.message; }
 }
