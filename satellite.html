@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Satellite & Radar</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+ body{font-family:system-ui,Arial,sans-serif;margin:0;background:#f4f6f8;color:#1b2430}
+ header{background:#0b5394;color:#fff;padding:12px 16px} header h1{margin:0 0 4px;font-size:18px}
+ header a{color:#fff;margin-right:14px;font-weight:600}
+ .wrap{max-width:1100px;margin:auto;padding:12px}
+ .card{background:#fff;border-radius:8px;padding:12px;margin-bottom:10px;box-shadow:0 1px 3px #0002}
+ .bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px}
+ select,input[type=datetime-local]{padding:8px;border:1px solid #bbb;border-radius:6px;font-size:14px}
+ button{padding:8px 14px;border:0;border-radius:6px;background:#0b5394;color:#fff;font-size:14px;cursor:pointer}
+ #map{height:560px;border-radius:8px;margin-bottom:10px}
+ #tlabel{font-weight:600;margin:4px 0} #note{font-size:13px;color:#555}
+</style>
+</head>
+<body>
+<header><h1>Satellite &amp; Radar</h1><div><a href="index.html">Home</a><a href="satellite.html">Satellite &amp; Radar</a><a href="download.html">Download</a></div></header>
+<div class="wrap">
+ <div class="card">
+  <div class="bar">
+   <select id="prod" onchange="setProd()">
+    <option value="ir">Cloud - Himawari Infrared (10 min)</option>
+    <option value="rain">Rain rate - NASA IMERG (30 min)</option>
+    <option value="radar">Radar - RainViewer (last 2h)</option>
+    <option value="viirs">True colour - VIIRS (daily)</option>
+   </select>
+   <input type="datetime-local" id="dt"> <button onclick="goTime()">Go</button> <button onclick="goLatest()">Latest</button>
+  </div>
+  <div class="bar">
+   <button id="playbtn" onclick="togglePlay()">&#9654; Play</button>
+   <button onclick="myLoc()">&#128205; My location</button>
+   <button onclick="mapPNG()">Map PNG</button>
+   <span style="font-size:13px">Opacity</span> <input type="range" id="op" min="20" max="100" value="75" oninput="setOp()">
+   <span id="st" style="font-size:12px;color:#555"></span>
+  </div>
+  <input type="range" id="ts" min="0" max="0" value="0" style="width:100%" oninput="showFrame(parseInt(this.value,10))">
+  <div id="tlabel"></div><div id="note"></div>
+ </div>
+ <div id="map"></div>
+ <div class="card" style="font-size:12px;color:#555">Imagery: NASA GIBS (JMA Himawari, GPM IMERG, VIIRS). Radar: Weather data by <a href="https://www.rainviewer.com" target="_blank">RainViewer</a> (limited radar coverage in some regions, including parts of Bangladesh).</div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+<script>
+function addBases(m){
+  var o={}, c=true;
+  o["OpenStreetMap"]=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,crossOrigin:c,attribution:'© OpenStreetMap'});
+  o["Satellite (Esri)"]=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:18,crossOrigin:c,attribution:'Tiles © Esri'});
+  o["Topographic (OpenTopoMap)"]=L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',{maxZoom:17,subdomains:'abc',crossOrigin:c,attribution:'© OpenTopoMap'});
+  o["Topo (Esri)"]=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',{maxZoom:18,crossOrigin:c,attribution:'Tiles © Esri'});
+  o["Light (Carto)"]=L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png',{maxZoom:19,subdomains:'abcd',crossOrigin:c,attribution:'© CARTO'});
+  o["Dark (Carto)"]=L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png',{maxZoom:19,subdomains:'abcd',crossOrigin:c,attribution:'© CARTO'});
+  o["OpenStreetMap"].addTo(m); L.control.layers(o,null,{position:'topright'}).addTo(m);
+}
+function dl(url,name){ var a=document.createElement('a'); a.href=url; a.download=name; document.body.appendChild(a); a.click(); a.remove(); }
+var map=null, tl=null, frames=[], cur=0, timer=null, endOverride=null, mk=null;
+var BLANK="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==";
+var PRODS={
+ ir:{layer:"Himawari_AHI_Band13_Clean_Infrared",step:10,delay:70,n:18,ext:"png",lvl:6,mz:6,note:"Cloud-top infrared (Himawari). Brighter/colder = higher, thicker cloud (possible heavy rain). Latest frame is ~1 hour old."},
+ rain:{layer:"IMERG_Precipitation_Rate",step:30,delay:360,n:12,ext:"png",lvl:6,mz:6,note:"Satellite rain-rate estimate (NASA IMERG). Latest frame is ~5-6 hours old."},
+ viirs:{layer:"VIIRS_SNPP_CorrectedReflectance_TrueColor",step:1440,delay:1440,n:7,ext:"jpg",lvl:9,mz:9,daily:true,note:"True-colour satellite photo (VIIRS), one image per day (daytime only)."}
+};
+function setStatus(t){ document.getElementById('st').textContent=t; }
+function fmt(t){ var d=new Date(t); return d.toLocaleString()+"   (UTC "+d.toISOString().slice(0,16).replace('T',' ')+")"; }
+if(typeof L!=='undefined'){
+  map=L.map('map').setView([23.8,90.4],6); addBases(map);
+}else{ document.getElementById('map').innerHTML="<p style='padding:20px'>Map load hoyni. Internet check korun ba browser-e khulun.</p>"; }
+function clearLayer(){ if(tl&&map){ map.removeLayer(tl); } tl=null; }
+function makeLayer(url,mz,attr){
+  clearLayer();
+  tl=L.tileLayer(url,{opacity:document.getElementById('op').value/100,maxNativeZoom:mz,maxZoom:18,crossOrigin:true,errorTileUrl:BLANK,attribution:attr,zIndex:5}).addTo(map);
+}
+async function buildFrames(){
+  var k=document.getElementById('prod').value; frames=[];
+  if(k==='radar'){
+    var r=await fetch("https://api.rainviewer.com/public/weather-maps.json"); var j=await r.json();
+    (j.radar&&j.radar.past||[]).forEach(function(f){ frames.push({t:f.time*1000,url:j.host+f.path+"/256/{z}/{x}/{y}/2/1_1.png"}); });
+    return {mz:7,attr:"Weather data by RainViewer",note:"Radar (last ~2 hours). Coverage depends on nearby radars; empty areas can mean no radar coverage, not no rain."};
+  }
+  var P=PRODS[k], end;
+  if(endOverride!==null) end=endOverride; else end=Date.now()-P.delay*60000;
+  var stepMs=P.step*60000; end=Math.floor(end/stepMs)*stepMs;
+  for(var i=P.n-1;i>=0;i--){
+    var t=end-i*stepMs, ts=P.daily?new Date(t).toISOString().slice(0,10):new Date(t).toISOString().slice(0,19)+"Z";
+    frames.push({t:t,url:"https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/"+P.layer+"/default/"+ts+"/GoogleMapsCompatible_Level"+P.lvl+"/{z}/{y}/{x}."+P.ext});
+  }
+  return {mz:P.mz,attr:"NASA GIBS",note:P.note};
+}
+async function setProd(){
+  if(!map) return;
+  if(timer) togglePlay();
+  setStatus("Loading...");
+  try{
+    var info=await buildFrames();
+    if(!frames.length){ setStatus("Kono frame pawa jayni"); return; }
+    makeLayer(frames[frames.length-1].url,info.mz,info.attr);
+    var ts=document.getElementById('ts'); ts.max=frames.length-1; ts.value=frames.length-1;
+    document.getElementById('note').textContent=info.note;
+    showFrame(frames.length-1); setStatus("");
+  }catch(e){ setStatus("Error: "+e.message); }
+}
+function showFrame(i){
+  if(!frames[i]||!tl) return;
+  cur=i; document.getElementById('ts').value=i; tl.setUrl(frames[i].url);
+  document.getElementById('tlabel').textContent=fmt(frames[i].t);
+}
+function setOp(){ if(tl) tl.setOpacity(document.getElementById('op').value/100); }
+function togglePlay(){
+  var b=document.getElementById('playbtn');
+  if(timer){ clearInterval(timer); timer=null; b.innerHTML="&#9654; Play"; return; }
+  if(!frames.length) return;
+  b.innerHTML="&#10074;&#10074; Pause";
+  timer=setInterval(function(){ showFrame((cur+1)%frames.length); },900);
+}
+function goTime(){
+  var v=document.getElementById('dt').value; if(!v){ setStatus("Date/time din"); return; }
+  endOverride=new Date(v).getTime(); setProd();
+}
+function goLatest(){ endOverride=null; document.getElementById('dt').value=""; setProd(); }
+function myLoc(){
+  if(!navigator.geolocation||!map){ setStatus("Location support nei"); return; }
+  setStatus("Location khuja hocche...");
+  navigator.geolocation.getCurrentPosition(function(p){
+    var ll=[p.coords.latitude,p.coords.longitude]; map.setView(ll,8);
+    if(mk) map.removeLayer(mk); mk=L.marker(ll).addTo(map).bindPopup("Apni ekhane").openPopup(); setStatus("");
+  },function(e){ setStatus("Location pawa jayni: "+e.message); },{timeout:10000});
+}
+function mapPNG(){
+  if(typeof html2canvas==='undefined'||!map){ setStatus("PNG library load hoyni"); return; }
+  setStatus("Chobi toiri hocche...");
+  html2canvas(document.getElementById('map'),{useCORS:true}).then(function(cv){ dl(cv.toDataURL('image/png'),'satellite_map.png'); setStatus("PNG download hoyeche"); })
+    .catch(function(e){ setStatus("PNG error: "+e.message); });
+}
+setProd();
+</script>
+</body>
+</html>

@@ -7,7 +7,7 @@
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <style>
  body{font-family:system-ui,Arial,sans-serif;margin:0;background:#f4f6f8;color:#1b2430}
- header{background:#0b5394;color:#fff;padding:12px 16px} header h1{margin:0 0 4px;font-size:18px} header a{color:#fff}
+ header{background:#0b5394;color:#fff;padding:12px 16px} header h1{margin:0 0 4px;font-size:18px} header a{color:#fff;margin-right:14px;font-weight:600}
  .wrap{max-width:900px;margin:auto;padding:12px 12px 90px}
  .card{background:#fff;border-radius:8px;padding:12px;margin-bottom:10px;box-shadow:0 1px 3px #0002}
  .bar{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
@@ -23,12 +23,13 @@
 </style>
 </head>
 <body>
-<header><h1>Download Forecast Data (Excel)</h1><a href="index.html">&larr; Map viewer (Home)</a></header>
+<header><h1>Download Forecast Data (Excel)</h1><div><a href="index.html">Home</a><a href="satellite.html">Satellite &amp; Radar</a><a href="download.html">Download</a></div></header>
 <div class="wrap">
  <div class="card"><b>1. Location</b>
   <div class="bar">
    <input type="text" id="q" placeholder="Place name (e.g. Sylhet)" style="flex:1;min-width:150px">
    <button onclick="searchPlace()">Search</button>
+   <button onclick="myLoc()">&#128205; My location</button>
    <input type="text" id="lat" placeholder="Latitude" style="width:100px">
    <input type="text" id="lon" placeholder="Longitude" style="width:100px">
   </div>
@@ -41,20 +42,32 @@
  <div class="card"><b>3. Time</b>
   <div class="bar">
    <select id="res"><option value="1h">Hourly (every 1 hour)</option><option value="3h" selected>3-Hourly</option><option value="daily">Daily</option></select>
-   <select id="days"></select>
+   <span>From</span> <input type="date" id="dfrom"> <span>To</span> <input type="date" id="dto">
+   <span>Hour</span> <select id="h1"></select> <span>to</span> <select id="h2"></select>
   </div>
-  <div style="font-size:12px;color:#666">Daily te Temp: max/min/mean, Rain: sum, Wind: max/mean dewa hoy.</div>
+  <div style="font-size:12px;color:#666">Hour filter shudhu Hourly/3-Hourly te kaj kore. Ager 92 din porjonto data neya jay. Daily te Temp: max/min/mean, Rain: sum, Wind: max/mean dewa hoy.</div>
  </div>
  <div class="card"><b>4. Parameters</b>
   <button class="light" onclick="setAll('#pchecks',true)">Select all</button> <button class="light" onclick="setAll('#pchecks',false)">Clear</button> <button class="light" onclick="setBasic()">Basic</button>
   <div id="pchecks"></div>
  </div>
 </div>
-<div class="foot"><button onclick="doDownload()">Download Excel</button><span id="status"></span></div>
+<div class="foot"><button onclick="doDownload('xlsx')">Excel</button><button onclick="doDownload('csv')" style="background:#0b5394">CSV</button><span id="status"></span></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script>
+function addBases(m){
+  var o={}, c=true;
+  o["OpenStreetMap"]=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,crossOrigin:c,attribution:'© OpenStreetMap'});
+  o["Satellite (Esri)"]=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:18,crossOrigin:c,attribution:'Tiles © Esri'});
+  o["Topographic (OpenTopoMap)"]=L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',{maxZoom:17,subdomains:'abc',crossOrigin:c,attribution:'© OpenTopoMap'});
+  o["Topo (Esri)"]=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',{maxZoom:18,crossOrigin:c,attribution:'Tiles © Esri'});
+  o["Light (Carto)"]=L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png',{maxZoom:19,subdomains:'abcd',crossOrigin:c,attribution:'© CARTO'});
+  o["Dark (Carto)"]=L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png',{maxZoom:19,subdomains:'abcd',crossOrigin:c,attribution:'© CARTO'});
+  o["OpenStreetMap"].addTo(m); L.control.layers(o,null,{position:'topright'}).addTo(m);
+}
+function dl(url,name){ var a=document.createElement('a'); a.href=url; a.download=name; document.body.appendChild(a); a.click(); a.remove(); }
 var MODELS=[["ecmwf_ifs025","ECMWF IFS (15d)","ECMWF"],["gfs_seamless","NOAA GFS (16d)","GFS"],["icon_seamless","DWD ICON (7d)","ICON"],["gem_seamless","Canada GEM (10d)","GEM"],["jma_seamless","JMA Japan (11d)","JMA"],["meteofrance_seamless","Meteo-France (4d)","MeteoFrance"],["ukmo_seamless","UK Met Office (7d)","UKMO"],["cma_grapes_global","CMA China (10d)","CMA"],["bom_access_global","BoM Australia (10d)","BoM"]];
 var COLORS=["#d9534f","#2e86c1","#27ae60","#f39c12","#8e44ad","#16a085","#7f8c8d","#c0392b","#2c3e50"];
 var PARAMS=[
@@ -104,8 +117,8 @@ function series(m,p,res,a){
   }
   return {L:L,V:V};
 }
-async function fetchModel(lat,lon,id,keys,days){
-  var url="https://api.open-meteo.com/v1/forecast?latitude="+lat+"&longitude="+lon+"&models="+id+"&hourly="+keys.join(",")+"&forecast_days="+days+"&timezone=auto";
+async function fetchModel(lat,lon,id,keys,days,past){
+  var url="https://api.open-meteo.com/v1/forecast?latitude="+lat+"&longitude="+lon+"&models="+id+"&hourly="+keys.join(",")+"&forecast_days="+days+(past?"&past_days="+past:"")+"&timezone=auto";
   var r=await fetch(url), d=await r.json();
   if(!d.hourly) throw new Error(d.reason||"no data");
   var o={time:d.hourly.time,d:{}}; keys.forEach(function(k){ o.d[k]=pick(d.hourly,k,id); });
@@ -128,11 +141,18 @@ document.getElementById('pchecks').innerHTML=groups.map(function(g){
       return "<label><input type='checkbox' data-g='"+g+"' value='"+p.k+"'"+(BASIC.indexOf(p.k)>=0?" checked":"")+"> "+p.label+" ("+p.u+")</label>";
     }).join("")+"</div></div>";
 }).join("");
-var dsel=document.getElementById('days'); for(var d=1;d<=16;d++){ dsel.innerHTML+="<option value='"+d+"'"+(d===7?" selected":"")+">"+d+" day"+(d>1?"s":"")+"</option>"; }
+function iso(x){ return x.getFullYear()+"-"+String(x.getMonth()+1).padStart(2,'0')+"-"+String(x.getDate()).padStart(2,'0'); }
+(function(){
+  var t=new Date(), e=new Date(t.getTime()+6*864e5);
+  document.getElementById('dfrom').value=iso(t); document.getElementById('dto').value=iso(e);
+  var o=""; for(var h=0;h<24;h++) o+="<option value='"+h+"'>"+String(h).padStart(2,'0')+":00</option>";
+  document.getElementById('h1').innerHTML=o; document.getElementById('h2').innerHTML=o;
+  document.getElementById('h1').value="0"; document.getElementById('h2').value="23";
+})();
 document.getElementById('lat').value="23.8103"; document.getElementById('lon').value="90.4125";
 if(typeof L!=='undefined'){
   map=L.map('map').setView([23.8103,90.4125],7);
-  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap'}).addTo(map);
+  addBases(map);
   marker=L.marker([23.8103,90.4125]).addTo(map);
   map.on('click',function(e){ pickPoint(e.latlng.lat,e.latlng.lng); });
 }
@@ -149,7 +169,7 @@ async function searchPlace(){
   }catch(e){ setStatus("Error: "+e.message); }
 }
 function colName(p,a){ return p.label+" ("+p.u+")"+(a?" "+a:""); }
-function build(m,keys,res){
+function build(m,keys,res,f){
   var S=[];
   keys.forEach(function(k){
     var p=PARAMS[pidx(k)];
@@ -158,33 +178,57 @@ function build(m,keys,res){
   });
   var L=S[0].s.L, total=S.length;
   S=S.filter(function(x){ return x.s.V.some(function(v){return v!=null;}); });
-  var rows=L.map(function(l,i){
-    var row={"Date":l.slice(0,10)}; if(res!=='daily') row["Time"]=l.slice(11,16);
+  var rows=[];
+  L.forEach(function(l,i){
+    var dd=l.slice(0,10); if(dd<f.from||dd>f.to) return;
+    if(res!=='daily'){ var h=parseInt(l.slice(11,13),10); if(h<f.h1||h>f.h2) return; }
+    var row={"Date":dd}; if(res!=='daily') row["Time"]=l.slice(11,16);
     S.forEach(function(x){ row[x.n]=x.s.V[i]==null?"":x.s.V[i]; });
-    return row;
+    rows.push(row);
   });
   return {rows:rows,dropped:total-S.length};
 }
-async function doDownload(){
+function myLoc(){
+  if(!navigator.geolocation){ setStatus("Ei browser-e location support nei"); return; }
+  setStatus("Location khuja hocche...");
+  navigator.geolocation.getCurrentPosition(function(p){
+    pickPoint(p.coords.latitude,p.coords.longitude); if(map) map.setView([p.coords.latitude,p.coords.longitude],9); setStatus("Apnar location select hoyeche");
+  },function(e){ setStatus("Location pawa jayni: "+e.message); },{timeout:10000});
+}
+async function doDownload(fmt){
   var ids=checked('#mchecks'), keys=checked('#pchecks');
   var lat=parseFloat(document.getElementById('lat').value), lon=parseFloat(document.getElementById('lon').value);
-  var res=document.getElementById('res').value, days=document.getElementById('days').value;
+  var res=document.getElementById('res').value, from=document.getElementById('dfrom').value, to=document.getElementById('dto').value;
+  var f={from:from,to:to,h1:parseInt(document.getElementById('h1').value,10),h2:parseInt(document.getElementById('h2').value,10)};
   if(isNaN(lat)||isNaN(lon)){ setStatus("Location din (map-e click ba Lat/Lon)"); return; }
   if(!ids.length){ setStatus("Kom pokkhe 1ta model tick korun"); return; }
   if(!keys.length){ setStatus("Kom pokkhe 1ta parameter tick korun"); return; }
-  if(typeof XLSX==='undefined'){ setStatus("Excel library load hoyni - browser-e khulun"); return; }
+  if(!from||!to||to<from){ setStatus("Date thik moto din (From <= To)"); return; }
+  if(fmt==='xlsx'&&typeof XLSX==='undefined'){ setStatus("Excel library load hoyni - browser-e khulun"); return; }
+  var past=Math.max(0,Math.ceil((new Date(iso(new Date())+"T00:00:00")-new Date(from+"T00:00:00"))/864e5));
+  if(past>92){ setStatus("Ager 92 din-er beshi data neya jay na"); return; }
   setStatus("Data load hocche...");
-  var out=await Promise.all(ids.map(function(id){ return fetchModel(lat,lon,id,keys,days).catch(function(e){ return {err:e.message}; }); }));
-  var wb=XLSX.utils.book_new(), bad=[], dropped=0, n=0;
+  var out=await Promise.all(ids.map(function(id){ return fetchModel(lat,lon,id,keys,16,past).catch(function(e){ return {err:e.message}; }); }));
+  var wb=XLSX.utils.book_new(), all=[], bad=[], dropped=0, n=0;
   out.forEach(function(m,i){
-    if(m.err){ bad.push(MODELS[midx(ids[i])][2]); return; }
-    var b=build(m,keys,res); dropped+=b.dropped; n++;
-    XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(b.rows),MODELS[midx(ids[i])][2]);
+    var nm=MODELS[midx(ids[i])][2];
+    if(m.err){ bad.push(nm); return; }
+    var b=build(m,keys,res,f); dropped+=b.dropped;
+    if(!b.rows.length) return;
+    n++;
+    b.rows.forEach(function(r){ var o={"Model":nm}; Object.keys(r).forEach(function(k){ o[k]=r[k]; }); all.push(o); });
+    if(fmt==='xlsx') XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(b.rows),nm);
   });
-  if(!n){ setStatus("Kono model-er data pawa jayni"); return; }
-  XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet([{"Latitude":lat,"Longitude":lon,"Resolution":res,"Days":days,"Time zone":"Local (auto)","Source":"Open-Meteo forecast API"}]),"Info");
-  XLSX.writeFile(wb,"Forecast_"+lat+"_"+lon+"_"+res+".xlsx");
-  setStatus("Download hoyeche."+(bad.length?" Data pawa jayni: "+bad.join(", ")+".":"")+(dropped?" "+dropped+"ta khali column bad dewa hoyeche (model-e nei).":""));
+  if(!n){ setStatus("Ei date/time-er jonno data nei"+(bad.length?" (Error: "+bad.join(", ")+")":"")); return; }
+  var base="Forecast_"+lat+"_"+lon+"_"+res+"_"+from+"_"+to;
+  if(fmt==='csv'){
+    var csv="\ufeff"+XLSX.utils.sheet_to_csv(XLSX.utils.json_to_sheet(all));
+    dl(URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"})),base+".csv");
+  }else{
+    XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet([{"Latitude":lat,"Longitude":lon,"Resolution":res,"From":from,"To":to,"Hours":f.h1+"-"+f.h2,"Time zone":"Local (auto)","Source":"Open-Meteo forecast API"}]),"Info");
+    XLSX.writeFile(wb,base+".xlsx");
+  }
+  setStatus("Download hoyeche."+(bad.length?" Data pawa jayni: "+bad.join(", ")+".":"")+(dropped?" "+dropped+"ta khali column bad (model-e nei).":""));
 }
 </script>
 </body>

@@ -24,10 +24,11 @@
  #lyrbar button{background:#0b5394;color:#fff;border:0}
  #lyrbar .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px}
 #mchecks label{display:inline-block;margin:3px 12px 3px 0;font-size:13px}
+header a{color:#fff;margin-right:14px;font-weight:600}
 </style>
 </head>
 <body>
-<header><h1>Weather Forecast Models (ECMWF, GFS, ICON ...)</h1><small>Map-e click korun ba location search korun</small></header>
+<header><h1>Weather Forecast Models (ECMWF, GFS, ICON ...)</h1><div style='margin:4px 0'><a href="index.html">Home</a><a href="satellite.html">Satellite &amp; Radar</a><a href="download.html">Download</a></div><small>Map-e click korun ba location search korun</small></header>
 <div class="wrap">
  <div class="bar">
   <input id="q" placeholder="Place name (e.g. Sylhet)" style="flex:1;min-width:160px">
@@ -38,6 +39,11 @@
   <button onclick="setView('daily')">Daily</button>
   <button onclick="setView('hourly')">3-Hourly</button>
   <select id="var" onchange="draw()" style="padding:8px;border-radius:6px"></select>
+  <input type="date" id="df" onchange="draw()" title="From date"> <input type="date" id="dt" onchange="draw()" title="To date">
+  <button onclick="document.getElementById('df').value='';document.getElementById('dt').value='';draw()">All dates</button>
+  <button onclick="myLoc()">&#128205; My location</button>
+  <button onclick="graphPNG()">Graph PNG</button>
+  <button onclick="mapPNG()">Map PNG</button>
   <a href="download.html" style="padding:8px 14px;border-radius:6px;background:#1e8449;color:#fff;text-decoration:none;font-size:14px">Excel Download &rarr;</a>
  </div>
  <div id="status">Loading...</div>
@@ -62,6 +68,7 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
 <script>
 // ===== Simple settings (edit here) =====
 var DEFAULT_LAT = 23.8103, DEFAULT_LON = 90.4125, DEFAULT_NAME = "Dhaka";
@@ -71,7 +78,7 @@ var map = null, marker = null, chart = null, rows = [], current = {name:"", lat:
 window.onerror = function(m){ setStatus("Error: "+m); };
 if(typeof L !== 'undefined'){
   map = L.map('map').setView([DEFAULT_LAT, DEFAULT_LON], 7);
-  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap'}).addTo(map);
+  addBases(map);
   map.on('click', function(e){ load(e.latlng.lat, e.latlng.lng, ""); });
 }else{
   document.getElementById('map').innerHTML = "<p style='padding:20px'>Map load hoyni. Internet check korun ba file-ta Chrome/Safari browser-e khulun (Claude app-er vitore noy).</p>";
@@ -97,6 +104,17 @@ function loadFromInputs(){
   if(map) map.setView([la,lo],9); load(la,lo,"");
 }
 
+function addBases(m){
+  var o={}, c=true;
+  o["OpenStreetMap"]=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,crossOrigin:c,attribution:'© OpenStreetMap'});
+  o["Satellite (Esri)"]=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:18,crossOrigin:c,attribution:'Tiles © Esri'});
+  o["Topographic (OpenTopoMap)"]=L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',{maxZoom:17,subdomains:'abc',crossOrigin:c,attribution:'© OpenTopoMap'});
+  o["Topo (Esri)"]=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',{maxZoom:18,crossOrigin:c,attribution:'Tiles © Esri'});
+  o["Light (Carto)"]=L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png',{maxZoom:19,subdomains:'abcd',crossOrigin:c,attribution:'© CARTO'});
+  o["Dark (Carto)"]=L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png',{maxZoom:19,subdomains:'abcd',crossOrigin:c,attribution:'© CARTO'});
+  o["OpenStreetMap"].addTo(m); L.control.layers(o,null,{position:'topright'}).addTo(m);
+}
+function dl(url,name){ var a=document.createElement('a'); a.href=url; a.download=name; document.body.appendChild(a); a.click(); a.remove(); }
 var MODELS=[["ecmwf_ifs025","ECMWF IFS (15d)","ECMWF"],["gfs_seamless","NOAA GFS (16d)","GFS"],["icon_seamless","DWD ICON (7d)","ICON"],["gem_seamless","Canada GEM (10d)","GEM"],["jma_seamless","JMA Japan (11d)","JMA"],["meteofrance_seamless","Meteo-France (4d)","MeteoFrance"],["ukmo_seamless","UK Met Office (7d)","UKMO"],["cma_grapes_global","CMA China (10d)","CMA"],["bom_access_global","BoM Australia (10d)","BoM"]];
 var COLORS=["#d9534f","#2e86c1","#27ae60","#f39c12","#8e44ad","#16a085","#7f8c8d","#c0392b","#2c3e50"];
 var PARAMS=[
@@ -146,8 +164,8 @@ function series(m,p,res,a){
   }
   return {L:L,V:V};
 }
-async function fetchModel(lat,lon,id,keys,days){
-  var url="https://api.open-meteo.com/v1/forecast?latitude="+lat+"&longitude="+lon+"&models="+id+"&hourly="+keys.join(",")+"&forecast_days="+days+"&timezone=auto";
+async function fetchModel(lat,lon,id,keys,days,past){
+  var url="https://api.open-meteo.com/v1/forecast?latitude="+lat+"&longitude="+lon+"&models="+id+"&hourly="+keys.join(",")+"&forecast_days="+days+(past?"&past_days="+past:"")+"&timezone=auto";
   var r=await fetch(url), d=await r.json();
   if(!d.hourly) throw new Error(d.reason||"no data");
   var o={time:d.hourly.time,d:{}}; keys.forEach(function(k){ o.d[k]=pick(d.hourly,k,id); });
@@ -186,10 +204,12 @@ function draw(){
   var sp=(document.getElementById('var').value||"temperature_2m|v").split("|"), p=PARAMS[pidx(sp[0])];
   var res=(view==='hourly')?'3h':'daily', S={};
   ids.forEach(function(id){ S[id]=series(MD[id],p,res,sp[1]); });
-  var base=S[ids[0]], labels=base.L.map(function(l){ return res==='daily'?l:l.slice(5,10)+" "+l.slice(11,16); });
+  var base=S[ids[0]], df=document.getElementById('df').value, dt=document.getElementById('dt').value, keep=[];
+  base.L.forEach(function(l,i){ var d=l.slice(0,10); if((!df||d>=df)&&(!dt||d<=dt)) keep.push(i); });
+  var labels=keep.map(function(i){ var l=base.L[i]; return res==='daily'?l:l.slice(5,10)+" "+l.slice(11,16); });
   var ds=ids.map(function(id){
     var c=COLORS[midx(id)];
-    return {type:p.a==='sum'?'bar':'line',label:mname(id),data:S[id].V,borderColor:c,backgroundColor:c,pointRadius:res==='daily'?2:0};
+    return {type:p.a==='sum'?'bar':'line',label:mname(id),data:keep.map(function(i){return S[id].V[i];}),borderColor:c,backgroundColor:c,pointRadius:res==='daily'?2:0};
   });
   if(typeof Chart==='undefined'){ setStatus("Graph library load hoyni - browser-e khulun"); }
   else{
@@ -198,10 +218,31 @@ function draw(){
       options:{responsive:true,maintainAspectRatio:false,scales:{y:{title:{display:true,text:p.label+" ("+p.u+")"}}}}});
   }
   var h="<tr><th>Date</th>"+(res==='daily'?"":"<th>Time</th>")+ids.map(function(id){return "<th>"+mname(id)+"</th>";}).join("")+"</tr>";
-  base.L.forEach(function(l,i){
+  keep.forEach(function(i){
+    var l=base.L[i];
     h+="<tr><td>"+l.slice(0,10)+"</td>"+(res==='daily'?"":"<td>"+l.slice(11,16)+"</td>")+ids.map(function(id){ var x=S[id].V[i]; return "<td>"+(x==null?"-":x)+"</td>"; }).join("")+"</tr>";
   });
   document.getElementById('tbl').innerHTML=h;
+}
+function graphPNG(){
+  if(!chart){ setStatus("Age ekta location select korun"); return; }
+  var c=document.getElementById('chart'), o=document.createElement('canvas'); o.width=c.width; o.height=c.height;
+  var x=o.getContext('2d'); x.fillStyle='#fff'; x.fillRect(0,0,o.width,o.height); x.drawImage(c,0,0);
+  dl(o.toDataURL('image/png'),'forecast_graph.png');
+}
+function mapPNG(){
+  if(typeof html2canvas==='undefined'||!map){ setStatus("Map PNG-er library load hoyni"); return; }
+  setStatus("Map-er chobi toiri hocche...");
+  html2canvas(document.getElementById('map'),{useCORS:true}).then(function(cv){ dl(cv.toDataURL('image/png'),'forecast_map.png'); setStatus("Map PNG download hoyeche"); })
+    .catch(function(e){ setStatus("Map PNG error: "+e.message); });
+}
+function myLoc(){
+  if(!navigator.geolocation){ setStatus("Ei browser-e location support nei"); return; }
+  setStatus("Location khuja hocche...");
+  navigator.geolocation.getCurrentPosition(function(p){
+    if(map) map.setView([p.coords.latitude,p.coords.longitude],9);
+    load(p.coords.latitude,p.coords.longitude,"My location"); loadGrid();
+  },function(e){ setStatus("Location pawa jayni: "+e.message); },{timeout:10000});
 }
 document.getElementById('mchecks').innerHTML=MODELS.map(function(m,i){
   return "<label><input type='checkbox' value='"+m[0]+"'"+(i===0?" checked":"")+" onchange='onModels()'> <span style='color:"+COLORS[i]+"'>&#9632;</span> "+m[1]+"</label>";
