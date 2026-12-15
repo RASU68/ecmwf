@@ -69,6 +69,10 @@ body{padding-bottom:90px}
 .mtitle{font-size:12px;padding:5px 10px;max-width:84%}.mtitle b{font-size:13px}.mlegend{font-size:11px;padding:6px 8px;min-width:110px}.mlegend .lt{max-width:150px}
 @media(max-width:800px){.mmaps{grid-template-columns:1fr}.amap{height:440px}}
 
+.mlegend .lg{display:flex;gap:6px;margin:2px 0}.mlegend .lbar{width:16px;border:1px solid #6665;flex:none}.mlegend .lticks{position:relative;min-width:38px}.mlegend .lticks span{position:absolute;transform:translateY(-50%);font-size:11px;white-space:nowrap}
+.lbl b{font-weight:700}
+.mbusy{display:none;position:absolute;left:50%;bottom:14px;transform:translateX(-50%);z-index:950;background:rgba(11,49,87,.92);color:#fff;padding:7px 14px;border-radius:999px;font-size:12px;max-width:80%;text-align:center;pointer-events:none}.mbusy.err{background:rgba(170,40,30,.95)}
+
 </style>
 </head>
 <body>
@@ -102,18 +106,16 @@ body{padding-bottom:90px}
  </div>
 
  <div class="card" id="mapcard"><b>5. Map &mdash; District / Upazila (Max &amp; Min side by side)</b>
-  <div style="font-size:12px;color:#666;margin-top:4px">Section 2-er model, section 4-er parameter ar section 3-er From/To date onujayi map hoy. Bame Map A (default: Max temp), dane Map B (default: Min temp). Zoom korle automatic Upazila area o naam chole ashbe. Dui map ek shathe zoom/pan hoy.</div>
+  <div style="font-size:12px;color:#666;margin-top:4px">Section 2-er model, section 4-er parameter ar section 3-er From/To date onujayi map hoy. Bame Map A (default: Max temp), dane Map B (default: Min temp). Zoom korle automatic Upazila area, naam ar oi diner value chole ashbe (prothombar upazila data ante ~30 sec lagte pare). Dui map ek shathe zoom/pan hoy.</div>
   <div class="mgrid">
    <label class="mc">Model<select id="mmodel"></select></label>
    <label class="mc">Map A &ndash; Parameter<select id="mparam0"></select></label>
    <label class="mc">Map A &ndash; Daily value<select id="magg0"></select></label>
    <label class="mc">Map B &ndash; Parameter<select id="mparam1"></select></label>
    <label class="mc">Map B &ndash; Daily value<select id="magg1"></select></label>
-   <label class="mc">Classes<select id="mcls"><option>5</option><option>6</option><option selected>7</option><option>8</option><option>9</option><option>10</option></select></label>
-   <label class="mc">Class method<select id="mmeth"><option value="equal">Equal interval</option><option value="quantile">Quantile</option></select></label>
-   <label class="mc">Legend scale<select id="mscope"><option value="all">Fixed (all days)</option><option value="day">Per day</option></select></label>
+   <label class="mc">Colour range<select id="mscope"><option value="all">Fixed (all days)</option><option value="day">Per day</option></select></label>
    <label class="mc">Colour ramp<select id="mramp"><option value="auto">Auto</option><option value="thermal">Thermal (blue-red)</option><option value="blues">Blues</option><option value="ylorrd">Yellow-Orange-Red</option><option value="viridis">Viridis</option><option value="greens">Greens</option><option value="purples">Purples</option></select></label>
-   <label class="mc">Labels<select id="mlbl"><option value="name" selected>Name</option><option value="both">Name + Value</option><option value="val">Value</option><option value="off">Off</option></select></label>
+   <label class="mc">Labels<select id="mlbl"><option value="both" selected>Name + Value</option><option value="name">Name</option><option value="val">Value</option><option value="off">Off</option></select></label>
    <label class="mc">Fill opacity<input type="range" id="mopa" min="35" max="100" value="90"></label>
   </div>
   <div class="mrow">
@@ -131,8 +133,8 @@ body{padding-bottom:90px}
   </div>
   <div id="mstat">Loading...</div>
   <div id="mmapswrap"><div class="mmaps">
-   <div class="mpanel"><div id="amap0" class="amap"></div><div id="mtitle0" class="mtitle"></div></div>
-   <div class="mpanel"><div id="amap1" class="amap"></div><div id="mtitle1" class="mtitle"></div></div>
+   <div class="mpanel"><div id="amap0" class="amap"></div><div id="mbusy0" class="mbusy"></div><div id="mtitle0" class="mtitle"></div></div>
+   <div class="mpanel"><div id="amap1" class="amap"></div><div id="mbusy1" class="mbusy"></div><div id="mtitle1" class="mtitle"></div></div>
   </div></div>
   <div class="mrow" style="margin-top:12px">
    <button onclick="window.MAPAPI.png(2)">&#128247; PNG (dono map)</button>
@@ -366,7 +368,7 @@ Object.keys(GEO).forEach(function(k){ GEO[k].features.forEach(function(f,i){ f.p
 var LEVEL_LBL={district:'District',upazila:'Upazila'};
 var AGG_LBL={max:'Max',min:'Min',mean:'Mean',sum:'Sum'};
 var NOCOL='#d9d9d9';
-var UPZ_ZOOM=8, UPZ_LABEL_ZOOM=8.5;
+var UPZ_ZOOM=7.5, UPZ_LABEL_ZOOM=8.25;
 var RAMPS={
  thermal:['#313695','#4575b4','#74add1','#abd9e9','#ffffbf','#fee090','#fdae61','#f46d43','#d73027','#a50026'],
  blues:['#f7fbff','#deebf7','#c6dbef','#9ecae1','#6baed6','#4292c6','#2171b5','#08519c','#08306b'],
@@ -401,42 +403,34 @@ function areaName(lv,i){ return GEO[lv].features[i].properties.n; }
 function areaSub(lv,i){ var p=GEO[lv].features[i].properties; return lv==='upazila'?(p.c?p.c+', ':'')+p.d+' district':p.div+' division'; }
 function zoomLevel(){ return P[0].map.getZoom()>=UPZ_ZOOM?'upazila':'district'; }
 
-/* ---------- classification ---------- */
-function makeBreaks(vals,N,method){
+/* ---------- continuous colour scale ---------- */
+function niceDomain(vals){
   vals=vals.filter(function(v){ return v!=null&&!isNaN(v); });
   if(!vals.length) return [0,1];
   var lo=Infinity, hi=-Infinity; vals.forEach(function(v){ if(v<lo) lo=v; if(v>hi) hi=v; });
   if(hi-lo<1e-9) return [lo-0.5,hi+0.5];
-  if(method==='quantile'){
-    vals=vals.slice().sort(function(a,b){ return a-b; });
-    var b=[]; for(var i=0;i<=N;i++) b.push(+vals[Math.round(i/N*(vals.length-1))].toFixed(2));
-    var u=b.filter(function(x,i){ return !i||x>b[i-1]; });
-    return u.length<2?[lo,hi]:u;
-  }
-  var step=niceNum((hi-lo)/N), x=Math.floor(lo/step+1e-9)*step, bs=[];
-  while(true){ bs.push(+x.toFixed(6)); if(x>=hi-1e-9) break; x+=step; }
-  return bs;
+  var step=niceNum((hi-lo)/5); return [+(Math.floor(lo/step+1e-9)*step).toFixed(6),+(Math.ceil(hi/step-1e-9)*step).toFixed(6)];
 }
 function rampName(p){
   var r=$('mramp').value; if(r!=='auto') return r;
   var u=p.u;
-  return u==='°C'?'thermal':(u==='mm'||u==='cm'||u==='%'||u==='m³/m³')?'blues':(u==='km/h'||u==='W/m²'||u==='J/kg'||u==='s')?'ylorrd':'viridis';
+  return u==='\u00b0C'?'thermal':(u==='mm'||u==='cm'||u==='%'||u==='m\u00b3/m\u00b3')?'blues':(u==='km/h'||u==='W/m\u00b2'||u==='J/kg'||u==='s')?'ylorrd':'viridis';
 }
 function getClass(i,k){
-  var p=selOf(i).p, scope=$('mscope').value, N=parseInt($('mcls').value,10), meth=$('mmeth').value, rev=$('mrev').checked, rn=rampName(p);
-  var sig=[S.T.id,scope==='all'?'a':'d'+k,N,meth,rev,rn].join('|'), m=P[i].memo;
+  var p=selOf(i).p, scope=$('mscope').value, rev=$('mrev').checked, rn=rampName(p);
+  var sig=[S.T.id,scope==='all'?'a':'d'+k,rev,rn].join('|'), m=P[i].memo;
   if(m&&m.sig===sig) return m.cl;
-  var vals=[], V=S.T.vals[i].district; /* scale always from district values -> stable legend when zooming */
+  var vals=[], V=S.T.vals[i].district; /* domain always from district values -> stable legend when zooming */
   if(scope==='day'){ V.forEach(function(r){ vals.push(r[k]); }); } else V.forEach(function(r){ r.forEach(function(v){ vals.push(v); }); });
-  var brk=makeBreaks(vals,N,meth), n=brk.length-1, cols=[];
-  for(var j=0;j<n;j++){ var t=n===1?0.5:j/(n-1); cols.push(colorAt(rn,rev?1-t:t)); }
-  var cl={brk:brk,cols:cols}; P[i].memo={sig:sig,cl:cl}; return cl;
+  var d=niceDomain(vals), step=niceNum((d[1]-d[0])/4), ticks=[];
+  for(var t=Math.ceil(d[0]/step-1e-9)*step; t<=d[1]+1e-9; t+=step) ticks.push(+t.toFixed(6));
+  var cl={lo:d[0],hi:d[1],rn:rn,rev:rev,ticks:ticks}; P[i].memo={sig:sig,cl:cl}; return cl;
 }
 function colorFor(v,cl){
   if(v==null||isNaN(v)) return NOCOL;
-  var n=cl.brk.length-1; for(var i=0;i<n;i++){ if(v<cl.brk[i+1]) return cl.cols[i]; }
-  return cl.cols[n-1];
+  var t=(v-cl.lo)/((cl.hi-cl.lo)||1); return colorAt(cl.rn,cl.rev?1-t:t);
 }
+function gradStops(cl){ var st=RAMPS[cl.rn].slice(); if(!cl.rev) st.reverse(); return st.join(','); }
 
 /* ---------- map init (no basemap tiles) ---------- */
 var NorthC=L.Control.extend({options:{position:'topleft'},onAdd:function(){
@@ -504,10 +498,11 @@ function buildPolys(pn){
   pn.built=lv;
 }
 function updateLegend(pn){
-  var d=pn.legendDiv; if(!d||!S.T) return; var s=selOf(pn.i), cl=getClass(pn.i,S.day);
-  var h='<div class="lt">'+esc(s.p.label)+' ('+esc(s.p.u)+')<br><span style="font-weight:400">'+esc(s.aggLbl)+'</span></div>';
-  for(var i=cl.cols.length-1;i>=0;i--) h+='<div class="li"><span class="sw" style="background:'+cl.cols[i]+'"></span><span>'+fb(cl.brk[i])+' – '+fb(cl.brk[i+1])+'</span></div>';
-  h+='<div class="li"><span class="sw" style="background:'+NOCOL+'"></span><span>No data</span></div>';
+  var d=pn.legendDiv; if(!d||!S.T) return; var s=selOf(pn.i), cl=getClass(pn.i,S.day), H=150;
+  var h='<div class="lt">'+esc(s.p.label)+' ('+esc(s.p.u)+')<br><span style="font-weight:400">'+esc(s.aggLbl)+'</span></div>'+
+    '<div class="lg" style="height:'+H+'px"><div class="lbar" style="background:linear-gradient(to bottom,'+gradStops(cl)+')"></div><div class="lticks">';
+  cl.ticks.forEach(function(t){ var y=(1-(t-cl.lo)/((cl.hi-cl.lo)||1))*100; h+='<span style="top:'+y.toFixed(1)+'%">'+fb(t)+'</span>'; });
+  h+='</div></div><div class="li" style="margin-top:6px"><span class="sw" style="background:'+NOCOL+'"></span><span>No data</span></div>';
   d.innerHTML=h;
 }
 function updateTitle(pn){
@@ -522,7 +517,7 @@ function updateLabels(pn){
   var b=pn.map.getBounds().pad(0.05), F=GEO[S.level].features, cnt=0;
   for(var idx=0;idx<F.length&&cnt<700;idx++){
     var p=F[idx].properties; if(!b.contains([p.lat,p.lon])) continue;
-    var v=valAt(pn.i,idx), txt=(mode==='name'||mode==='both'?esc(p.n):'')+(mode==='both'?'<br>':'')+(mode==='val'||mode==='both'?(v==null?'–':fmt(v)):'');
+    var v=valAt(pn.i,idx), txt=(mode==='name'||mode==='both'?esc(p.n):'')+(mode==='both'?' ':'')+(mode==='val'||mode==='both'?'<b>'+(v==null?'–':fmt(v))+'</b>':'');
     L.marker([p.lat,p.lon],{interactive:false,keyboard:false,icon:L.divIcon({className:'lbl',html:'<span>'+txt+'</span>',iconSize:[0,0]})}).addTo(pn.labels); cnt++;
   }
 }
@@ -537,39 +532,51 @@ function restyle(){
 }
 
 /* ---------- data ---------- */
+function busy(t,err){
+  [0,1].forEach(function(i){ var e=$('mbusy'+i); if(!e) return; if(!t){ e.style.display='none'; return; } e.style.display='block'; e.className='mbusy'+(err?' err':''); e.textContent=t; });
+}
 async function getJSON(url,prog){
   for(var t=0;t<6;t++){
     var r=await fetch(url), d=null; try{ d=await r.json(); }catch(e){}
     if(r.ok&&d&&!d.error) return d;
     var reason=(d&&d.reason)||('HTTP '+r.status);
-    if(r.status===429||/limit|too many/i.test(reason)){ if(prog) prog('API limit - '+(8*(t+1))+' sec opekkha kore abar chesta hocche...'); await sleep(8000*(t+1)); continue; }
+    if(r.status===429||/limit|too many/i.test(reason)){ if(prog) prog('API limit (Open-Meteo) - '+(25*(t+1))+' sec opekkha kore abar chesta hocche...'); await sleep(25000*(t+1)); continue; }
     throw new Error(reason);
   }
-  throw new Error('Open-Meteo API limit - kichukkhon pore abar chesta korun');
+  throw new Error('Open-Meteo API limit - ek minute pore Generate/Refresh chapun');
 }
-async function fetchGrid(level,id,key,past,prog){
+async function fetchGrid(level,id,key,past,fd,prog){
   var F=GEO[level].features, N=F.length, CH=100, vals=new Array(N), time=null;
   for(var s=0;s<N;s+=CH){
     var part=F.slice(s,s+CH);
     var url='https://api.open-meteo.com/v1/forecast?latitude='+part.map(function(f){return f.properties.lat;}).join(',')+'&longitude='+part.map(function(f){return f.properties.lon;}).join(',')+
-      '&models='+id+'&hourly='+key+'&forecast_days=16'+(past?'&past_days='+past:'')+'&timezone=auto';
+      '&models='+id+'&hourly='+key+'&forecast_days='+fd+(past?'&past_days='+past:'')+'&timezone=auto';
     var d=await getJSON(url,prog), arr=Array.isArray(d)?d:[d];
     arr.forEach(function(o,j){ if(!o.hourly) throw new Error('no data'); time=o.hourly.time; vals[s+j]=pick(o.hourly,key,id)||[]; });
-    if(prog) prog('Data load ('+LEVEL_LBL[level]+'): '+Math.min(N,s+CH)+'/'+N+' area – '+mname(id)+' / '+key);
+    if(prog) prog('Data load ('+LEVEL_LBL[level]+'): '+Math.min(N,s+CH)+'/'+N+' area \u2013 '+mname(id)+' / '+key);
+    if(level==='upazila'&&s+CH<N) await sleep(4000); /* stay under Open-Meteo free-tier rate limit */
   }
   return {time:time,vals:vals};
 }
 function cacheSet(k,v){ S.cache[k]=v; S.cacheKeys.push(k); while(S.cacheKeys.length>10){ delete S.cache[S.cacheKeys.shift()]; } }
-/* load + compute values of one level into snapshot T */
-async function ensureLevel(T,level,my,force){
-  if(T.vals[0][level]&&T.vals[1][level]) return;
-  var N=GEO[level].features.length, prog=function(t){ if(my==null||my===S.gen) mstat(t); }, comp=[];
+/* load + compute one level into snapshot T (shared promise: repeated zooms never duplicate requests) */
+function ensureLevel(T,level,force){
+  if(T.vals[0][level]&&T.vals[1][level]) return Promise.resolve();
+  T.pend=T.pend||{};
+  if(T.pend[level]) return T.pend[level];
+  var pr=ensureLevelRun(T,level,force);
+  T.pend[level]=pr; pr.then(function(){ delete T.pend[level]; },function(){ delete T.pend[level]; });
+  return pr;
+}
+async function ensureLevelRun(T,level,force){
+  var N=GEO[level].features.length, comp=[];
+  var prog=function(t){ mstat(t); if(level==='upazila') busy('\u23f3 '+t); };
   for(var i=0;i<2;i++){
     var p=T.sel[i].p, raws=[];
     for(var n=0;n<T.ids.length;n++){
-      var ck=[level,T.ids[n],p.k,T.q.past].join('|');
+      var ck=[level,T.ids[n],p.k,T.q.past,T.q.fd].join('|');
       if(force) delete S.cache[ck];
-      if(!S.cache[ck]){ cacheSet(ck,await fetchGrid(level,T.ids[n],p.k,T.q.past,prog)); if(my!=null&&my!==S.gen) throw 'cancel'; }
+      if(!S.cache[ck]) cacheSet(ck,await fetchGrid(level,T.ids[n],p.k,T.q.past,T.q.fd,prog));
       raws.push(S.cache[ck]);
     }
     var per=raws.map(function(raw){
@@ -594,6 +601,7 @@ async function ensureLevel(T,level,my,force){
     }
     T.vals[j][level]=out;
   }
+  if(level==='upazila') busy(null);
 }
 /* drop days with no data in both maps, using district values */
 function finalizeDates(T){
@@ -638,14 +646,15 @@ async function update(force){
   if(!q.from||!q.to||q.to<q.from){ mstat('Date thik moto din (From <= To)',true); return; }
   if(q.past>92){ mstat('Ager 92 din-er beshi data neya jay na',true); return; }
   var ids=(mid==='ens')?checked('#mchecks'):[mid];
+  var td=new Date(iso(new Date())+'T00:00:00'); q.fd=Math.max(1,Math.min(16,Math.round((new Date(q.to+'T00:00:00')-td)/864e5)+1));
   var T={id:++S.tid,ids:ids,model:mid,q:q,vals:[{},{}],fullD:null,keep:null,dates:[],
     modelLabel:(mid==='ens')?'Ensemble mean of '+ids.map(function(i){return MODELS[midx(i)][2];}).join(', '):mname(mid),
     sel:[0,1].map(function(i){ var p=PARAMS[pidx($('mparam'+i).value)], a=$('magg'+i).value; return {p:p,agg:a,aggLbl:aggName(p,a)+' per day'}; })};
   try{
     mstat('Data load hocche...');
-    await ensureLevel(T,'district',my,force);
+    await ensureLevel(T,'district',force);
     var want=zoomLevel();
-    if(want==='upazila') await ensureLevel(T,'upazila',my,force);
+    if(want==='upazila') await ensureLevel(T,'upazila',force);
     if(my!==S.gen) return;
     finalizeDates(T);
     if(!T.dates.length){ mstat('Ei model/date-er jonno kono data nei (model-er forecast range-er baire hote pare). Date range ba model bodle dekhun.',true); return; }
@@ -660,12 +669,12 @@ function onZoom(){
   if(!S.T) return;
   var want=zoomLevel(); if(want===S.level) return;
   if(S.T.vals[0][want]&&S.T.vals[1][want]){ S.level=want; restyle(); return; }
-  var T=S.T, z=++S.zgen; mstat('Upazila data load hocche...');
-  ensureLevel(T,want,null).then(function(){
-    if(z!==S.zgen||S.T!==T) return;
+  var T=S.T; mstat('Upazila data load hocche...'); busy('\u23f3 Upazila data load hocche...');
+  ensureLevel(T,want).then(function(){
+    if(S.T!==T) return;
     var w2=zoomLevel(); S.level=(T.vals[0][w2]&&T.vals[1][w2])?w2:'district';
     restyle(); mstat(T.modelLabel+' | '+LEVEL_LBL[S.level]+' level | '+T.dates.length+' din');
-  }).catch(function(e){ if(e!=='cancel') mstat('Error: '+(e.message||e),true); });
+  }).catch(function(e){ var m='Error: '+(e.message||e); mstat(m,true); busy('\u26a0 '+m+' \u2013 Generate/Refresh chapun',true); });
 }
 P[0].map.on('zoomend',onZoom);
 P.forEach(function(pn){ pn.map.on('moveend',function(){ updateLabels(pn); }); });
@@ -701,7 +710,7 @@ $('mmodel').addEventListener('change',schedUpdate);
   $('mparam'+i).addEventListener('change',function(){ refreshAgg(i,true); schedUpdate(); });
   $('magg'+i).addEventListener('change',schedUpdate);
 });
-['mcls','mmeth','mscope','mramp','mrev'].forEach(function(id){ $(id).addEventListener('change',restyle); });
+['mscope','mramp','mrev'].forEach(function(id){ $(id).addEventListener('change',restyle); });
 $('mopa').addEventListener('input',restyle);
 $('mlbl').addEventListener('change',function(){ P.forEach(updateLabels); });
 ['dfrom','dto'].forEach(function(id){ $(id).addEventListener('change',schedUpdate); });
@@ -753,8 +762,7 @@ function renderCanvas(i,k,dpr,level){
     F.forEach(function(f,idx){
       var p=f.properties; if(p.lon<west||p.lon>east||p.lat<south||p.lat>north) return;
       var v=V[idx][k], parts=[];
-      if(mode==='name'||mode==='both') parts.push(p.n);
-      if(mode==='val'||mode==='both') parts.push(v==null?'–':fmt(v));
+      parts.push((mode==='name'||mode==='both'?p.n:'')+(mode==='both'?' ':'')+(mode==='val'||mode==='both'?(v==null?'–':fmt(v)):''));
       var X=px(p.lon), Y=py(p.lat);
       parts.forEach(function(t,j){ var yy=Y+(j-(parts.length-1)/2)*12; c.lineWidth=3; c.strokeStyle='rgba(255,255,255,.9)'; c.strokeText(t,X,yy); c.fillStyle='#111'; c.fillText(t,X,yy); });
     });
@@ -772,16 +780,16 @@ function renderCanvas(i,k,dpr,level){
   c.strokeStyle='#111'; c.lineWidth=1; c.fillStyle='#111'; c.fillRect(sx,sy,len/2,7); c.fillStyle='#fff'; c.fillRect(sx+len/2,sy,len/2,7); c.strokeRect(sx,sy,len,7);
   c.fillStyle='#111'; c.font='11px system-ui,Arial,sans-serif'; c.textAlign='center';
   c.fillText('0',sx,sy-5); c.fillText(fb(km/2),sx+len/2,sy-5); c.fillText(fb(km)+' km',sx+len,sy-5);
-  var lh=19, ln=cl.cols.length+1, lw=190, lhh=ln*lh+52, lx=ox+MW-lw-12, ly=oy+MH-lhh-12;
+  var GH=170, lw=150, lhh=GH+82, lx=ox+MW-lw-12, ly=oy+MH-lhh-12;
   c.fillStyle='rgba(255,255,255,.94)'; c.fillRect(lx,ly,lw,lhh); c.strokeStyle='#999'; c.lineWidth=.8; c.strokeRect(lx,ly,lw,lhh);
   c.fillStyle='#111'; c.textAlign='left'; c.font='700 12px system-ui,Arial,sans-serif'; c.fillText('Legend',lx+10,ly+17);
   c.font='11px system-ui,Arial,sans-serif'; c.fillStyle='#444'; c.fillText(s.p.label+' ('+s.p.u+')',lx+10,ly+33,lw-16);
-  var yy=ly+42;
-  for(var q=cl.cols.length-1;q>=0;q--){
-    c.fillStyle=cl.cols[q]; c.fillRect(lx+10,yy,28,14); c.strokeStyle='#666'; c.strokeRect(lx+10,yy,28,14);
-    c.fillStyle='#111'; c.fillText(fb(cl.brk[q])+' – '+fb(cl.brk[q+1]),lx+46,yy+11); yy+=lh;
-  }
-  c.fillStyle=NOCOL; c.fillRect(lx+10,yy,28,14); c.strokeStyle='#666'; c.strokeRect(lx+10,yy,28,14); c.fillStyle='#111'; c.fillText('No data',lx+46,yy+11);
+  var gy=ly+44, gx=lx+12, gw=22, g=c.createLinearGradient(0,gy,0,gy+GH), st=RAMPS[cl.rn].slice(); if(!cl.rev) st.reverse();
+  st.forEach(function(col,q){ g.addColorStop(q/(st.length-1),col); });
+  c.fillStyle=g; c.fillRect(gx,gy,gw,GH); c.strokeStyle='#666'; c.lineWidth=1; c.strokeRect(gx,gy,gw,GH);
+  c.fillStyle='#111'; c.textBaseline='middle';
+  cl.ticks.forEach(function(t){ var y=gy+(1-(t-cl.lo)/((cl.hi-cl.lo)||1))*GH; c.beginPath(); c.moveTo(gx+gw,y); c.lineTo(gx+gw+5,y); c.stroke(); c.fillText(fb(t),gx+gw+9,y); });
+  c.textBaseline='alphabetic'; c.fillStyle=NOCOL; c.fillRect(gx,gy+GH+12,gw,14); c.strokeStyle='#666'; c.strokeRect(gx,gy+GH+12,gw,14); c.fillStyle='#111'; c.fillText('No data',gx+gw+9,gy+GH+23);
   c.restore();
   c.strokeStyle='#222'; c.lineWidth=1.5; c.strokeRect(ox,oy,MW,MH);
   c.fillStyle='#667'; c.font='11px system-ui,Arial,sans-serif'; c.textAlign='left';
@@ -797,7 +805,7 @@ function fbase(level){ var s=S.T.sel; return safeName(S.T.modelLabel.replace(/En
 function need(){ if(!S.T||!S.T.dates.length){ mstat('Age map generate korun (data nei)',true); return false; } return true; }
 async function withLevel(){
   var lv=exLevel();
-  if(!(S.T.vals[0][lv]&&S.T.vals[1][lv])){ mstat(LEVEL_LBL[lv]+' data load hocche...'); await ensureLevel(S.T,lv,null); }
+  if(!(S.T.vals[0][lv]&&S.T.vals[1][lv])){ mstat(LEVEL_LBL[lv]+' data load hocche...'); await ensureLevel(S.T,lv); }
   return lv;
 }
 async function pngOut(which){
