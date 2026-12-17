@@ -113,7 +113,7 @@ body{padding-bottom:90px}
    <label class="mc">Map A &ndash; Daily value<select id="magg0"></select></label>
    <label class="mc">Map B &ndash; Parameter<select id="mparam1"></select></label>
    <label class="mc">Map B &ndash; Daily value<select id="magg1"></select></label>
-   <label class="mc">Colour range<select id="mscope"><option value="all">Fixed (all days)</option><option value="day">Per day</option></select></label>
+   <label class="mc">Colour range<select id="mscope"><option value="fixed">Fixed (Temp: 4 &ndash; 45 &deg;C)</option><option value="all">Auto (all days)</option><option value="day">Per day</option></select></label>
    <label class="mc">Colour ramp<select id="mramp"><option value="auto">Auto</option><option value="thermal">Thermal (blue-red)</option><option value="blues">Blues</option><option value="ylorrd">Yellow-Orange-Red</option><option value="viridis">Viridis</option><option value="greens">Greens</option><option value="purples">Purples</option></select></label>
    <label class="mc">Labels<select id="mlbl"><option value="both" selected>Name + Value</option><option value="name">Name</option><option value="val">Value</option><option value="off">Off</option></select></label>
    <label class="mc">Fill opacity<input type="range" id="mopa" min="35" max="100" value="90"></label>
@@ -418,8 +418,13 @@ function rampName(p){
 }
 function getClass(i,k){
   var p=selOf(i).p, scope=$('mscope').value, rev=$('mrev').checked, rn=rampName(p);
-  var sig=[S.T.id,scope==='all'?'a':'d'+k,rev,rn].join('|'), m=P[i].memo;
+  var sig=[S.T.id,scope==='day'?'d'+k:scope,rev,rn].join('|'), m=P[i].memo;
   if(m&&m.sig===sig) return m.cl;
+  if(scope==='fixed'&&p.u==='\u00b0C'){
+    var tk=[4]; for(var x=10;x<=45;x+=5) tk.push(x);
+    var cf={lo:4,hi:45,rn:rn,rev:rev,ticks:tk}; P[i].memo={sig:sig,cl:cf}; return cf;
+  }
+  if(scope==='fixed') scope='all';
   var vals=[], V=S.T.vals[i].district; /* domain always from district values -> stable legend when zooming */
   if(scope==='day'){ V.forEach(function(r){ vals.push(r[k]); }); } else V.forEach(function(r){ r.forEach(function(v){ vals.push(v); }); });
   var d=niceDomain(vals), step=niceNum((d[1]-d[0])/4), ticks=[];
